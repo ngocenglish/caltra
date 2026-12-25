@@ -1,0 +1,102 @@
+# ============================================================================
+# AI Agent Harness Configuration — Full Anthropic Harness Engineering Suite
+# ============================================================================
+
+[harness]
+max_sprints = 30
+max_retries_per_feature = 3
+auto_git_commit = true
+rollback_on_hard_failure = false
+verification_timeout_sec = 60
+
+# Anthropic Scaffolding Toggles (disable individual layers as models grow stronger)
+negotiate_sprint_contracts = true   # Generator proposes & Evaluator signs Sprint Contract before coding
+enable_complexity_routing = true    # Route low-complexity features/subagents to fast_model
+evaluator_voting_judges = 1         # Set to 3 for a 3-Judge Parallel Voting QA panel
+parallel_worktree_workers = 1       # Set >=2 to build independent features concurrently in Git Worktrees
+enable_browser_qa_tools = true      # Mount Playwright / DOM browser_e2e_audit tool
+load_project_rules_md = true        # Auto-inject HARNESS.md / CLAUDE.md / .harness/rules/*.md
+
+# Hard Per-Criterion QA Floors (failing ANY single dimension fails the entire sprint!)
+[rubric]
+weighted_pass_threshold = 8.0
+min_functional_correctness = 7.5
+min_acceptance_criteria = 8.0
+min_verification_evidence = 7.5
+min_code_quality_and_safety = 7.0
+min_product_depth_and_ux = 7.0
+
+[loop]
+max_turns_per_session = 35
+context_strategy = "hybrid_compaction"   # "fresh_reset" | "hybrid_compaction"
+compaction_trigger_tokens = 80000        # In-session compaction threshold
+max_context_tokens = 140000              # Hard shift ceiling preventing context anxiety
+keep_recent_messages_on_compact = 6
+max_identical_tool_calls = 3
+tool_output_max_chars = 16000
+enable_subagents = true                  # Mount delegate_subagent (explorer / verifier)
+max_subagent_turns = 12
+
+[sandbox]
+allow_shell = true
+scrub_secret_env_vars = true             # Strip *_API_KEY, *_SECRET, *_TOKEN from child shell processes
+command_timeout_sec = 45
+max_background_servers = 2
+blocked_patterns = [
+    "rm -rf /",
+    "Remove-Item -Recurse -Force C:\\",
+    "format ",
+    "mkfs",
+    "git push --force",
+    "git reset --hard origin",
+]
+
+# ----------------------------------------------------------------------------
+# Role-Specific Multi-Model Routing + Extended Thinking Budgets
+# ----------------------------------------------------------------------------
+[roles.planner]
+provider = "anthropic"
+model = "claude-opus-4-6"
+temperature = 0.2
+max_tokens = 12000
+thinking_budget_tokens = 4096
+
+[roles.initializer]
+provider = "anthropic"
+model = "claude-sonnet-4-6"
+temperature = 0.1
+max_tokens = 8192
+
+[roles.generator]
+provider = "anthropic"
+model = "claude-sonnet-4-6"
+fast_model = "claude-haiku-4-5"          # Used for low-complexity features & explorer subagents
+temperature = 0.2
+max_tokens = 8192
+thinking_budget_tokens = 0
+
+[roles.evaluator]
+provider = "gemini"
+model = "gemini-2.5-pro"
+temperature = 0.1
+max_tokens = 8192
+thinking_budget_tokens = 2048
+
+# ----------------------------------------------------------------------------
+# Optional Deterministic Lifecycle Hooks (Claude Code Hooks Pattern)
+# Exit code 2 in PreToolUse blocks the tool call!
+# ----------------------------------------------------------------------------
+# [[hooks]]
+# event = "PostToolUse"
+# matcher = "write_file|edit_file"
+# command = "ruff check ."
+# timeout_sec = 15
+
+# ----------------------------------------------------------------------------
+# Optional External MCP Servers (e.g., Official Playwright MCP Server)
+# ----------------------------------------------------------------------------
+# [[mcp_servers]]
+# name = "playwright"
+# command = "npx"
+# args = ["-y", "@playwright/mcp@latest", "--headless"]
+# enabled = true

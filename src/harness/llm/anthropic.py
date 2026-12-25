@@ -1,0 +1,181 @@
+"""Native Anthropic Claude Messages API adapter with Prompt Caching, Extended Thinking & Tool Use."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import httpx
+
+from harness.llm.base import LLMError, LLMProvider, ToolSpec, with_http_retries
+from harness.schemas import ChatMessage, LLMResponse, TokenUsage, ToolCall
+
+
+class AnthropicProvider(LLMProvider):
+    """Adapter for Anthropic Claude models (Claude Opus/Sonnet/Haiku 4.x)."""
+
+    provider_name = "anthropic"
+
+    def __init__(
+        self,
+        model: str = "claude-sonnet-4-6",
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        self.model_name = model
+        self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY", "")
+        self.base_url = (
+            base_url or os.getenv("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+        ).rstrip("/")
+
+    async def generate(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 8192,
+        thinking_budget_tokens: int = 0,
+    ) -> LLMResponse:
+        if not self.api_key:
+            raise LLMError("Missing ANTHROPIC_API_KEY environment variable.")
+
+        effective_max_tokens = max_tokens
+        effective_temp = temperature
+        thinking_cfg: dict[str, Any] | None = None
+
+        if thinking_budget_tokens >= 1024:
+            effective_temp = 1.0  # Required by Anthropic Extended Thinking API
+            if effective_max_tokens <= thinking_budget_tokens:
+                effective_max_tokens = thinking_budget_tokens + 4096
+            thinking_cfg = {"type": "enabled", "budget_tokens": thinking_budget_tokens}
+
+        payload: dict[str, Any] = {
+            "model": self.model_name,
+            "max_tokens": effective_max_tokens,
+            "temperature": effective_temp,
+            "system": [
+                {
+                    "type": "text",
+                    "text": system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            "messages": self._convert_messages(messages, preserve_thinking=bool(thinking_cfg)),
+        }
+        if thinking_cfg:
+            payload["thinking"] = thinking_cfg
+
+        if tools:
+            tool_defs = [
+                {
+                    "name": t.name,
+                    "description": t.description,
+                    "input_schema": t.parameters,
+                }
+                for t in tools
+            ]
+            # Cache the final tool schema block for multi-turn efficiency!
+            tool_defs[-1]["cache_control"] = {"type": "ephemeral"}
+            payload["tools"] = tool_defs
+
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+
+        async def _call() -> dict[str, Any]:
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                resp = await client.post(
+                    f"{self.base_url}/v1/messages", headers=headers, json=payload
+                )
+                resp.raise_for_status()
+                return resp.json()
+
+        data = await with_http_retries(_call)
+        text_parts: list[str] = []
+        thinking_parts: list[str] = []
+        thinking_sig: str | None = None
+        tool_calls: list[ToolCall] = []
+
+        for block in data.get("content", []):
+            btype = block.get("type")
+            if btype == "thinking":
+                thinking_parts.append(block.get("thinking", ""))
+                thinking_sig = block.get("signature") or thinking_sig
+            elif btype == "text":
+                text_parts.append(block.get("text", ""))
+            elif btype == "tool_use":
+                tool_calls.append(
+                    ToolCall(
+                        id=block["id"],
+                        name=block["name"],
+                        arguments=block.get("input") or {},
+                    )
+                )
+
+        usage_raw = data.get("usage", {})
+        cached_read = usage_raw.get("cache_read_input_tokens", 0)
+        usage = TokenUsage(
+            input_tokens=usage_raw.get("input_tokens", 0)
+            + usage_raw.get("cache_creation_input_tokens", 0)
+            + cached_read,
+            output_tokens=usage_raw.get("output_tokens", 0),
+            cached_input_tokens=cached_read,
+        )
+
+        return LLMResponse(
+            content="\n".join(p for p in text_parts if p).strip(),
+            thinking="\n".join(t for t in thinking_parts if t).strip(),
+            thinking_signature=thinking_sig,
+            tool_calls=tool_calls,
+            usage=usage,
+            stop_reason=data.get("stop_reason") or "end_turn",
+            raw_model=data.get("model", self.model_name),
+        )
+
+    @staticmethod
+    def _convert_messages(
+        messages: list[ChatMessage], preserve_thinking: bool = False
+    ) -> list[dict[str, Any]]:
+        converted: list[dict[str, Any]] = []
+        for msg in messages:
+            if msg.role == "user":
+                converted.append({"role": "user", "content": msg.content})
+            elif msg.role == "assistant":
+                blocks: list[dict[str, Any]] = []
+                if preserve_thinking and msg.thinking and msg.thinking_signature:
+                    blocks.append(
+                        {
+                            "type": "thinking",
+                            "thinking": msg.thinking,
+                            "signature": msg.thinking_signature,
+                        }
+                    )
+                if msg.content:
+                    blocks.append({"type": "text", "text": msg.content})
+                for tc in msg.tool_calls:
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": tc.id,
+                            "name": tc.name,
+                            "input": tc.arguments,
+                        }
+                    )
+                converted.append(
+                    {"role": "assistant", "content": blocks or [{"type": "text", "text": "..."}]}
+                )
+            elif msg.role == "tool":
+                result_blocks = [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tr.tool_call_id,
+                        "content": tr.output,
+                        "is_error": tr.is_error,
+                    }
+                    for tr in msg.tool_results
+                ]
+                converted.append({"role": "user", "content": result_blocks})
+        return converted

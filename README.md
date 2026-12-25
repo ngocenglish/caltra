@@ -1,0 +1,132 @@
+# AI Agent Harness Engine — Full Anthropic Harness Engineering Edition
+
+Framework & CLI độc lập bằng Python hiện thực hoá **đầy đủ 100% hệ sinh thái Harness Engineering của Anthropic**, tổng hợp từ 4 công trình nghiên cứu kỹ thuật cốt lõi của Anthropic:
+
+1. ***Effective Harnesses for Long-Running Agents*** (Initializer + Shift-Change Coding Loop + `feature_list.json` + `progress.md` + Git Checkpoints + Browser E2E Verification)
+2. ***Harness Design for Long-Running Application Development*** (Đàm phán **Sprint Contract hai chiều** Generator ↔ Evaluator + **5D Hard-Floor Rubric** + Calibration Few-Shot + Playwright Evaluator)
+3. ***Scaling Managed Agents: Decoupling the Brain from the Hands*** (Tách 3 tầng **Brain – Hands – Durable Session Event Log** + Lọc API Keys khỏi môi trường shell con + Replay khôi phục phiên + Telemetry chi phí USD)
+4. ***Building Effective Agents*** & **Claude Code Architecture** (5 Workflow Patterns: *ComplexityRouter*, *PromptChain*, *ParallelSectioning*, *Multi-Judge Voting*, *Evaluator-Optimizer* + **Lifecycle Hooks** `PreToolUse`/`PostToolUse` + `HARNESS.md`/`CLAUDE.md` + `delegate_subagent` + **Native MCP Client** + **Extended Thinking** + **Parallel Git Worktrees**)
+
+$$\text{Agent} = \text{Brain (Model + Extended Thinking)} + \text{Hands (Scrubbed Sandbox + DevServer + MCP/Playwright)} + \text{Session Plane (Durable Log + Out-of-Context Memory)}$$
+
+---
+
+## 1. Sơ đồ Kiến trúc Tổng thể
+
+```
+User Goal + HARNESS.md / CLAUDE.md (.harness/rules/*.md)
+   │
+   ▼
+[1. PLANNER AGENT] (Read-only + Extended Thinking + Explorer Subagent)
+   ├──> .harness/spec.md
+   └──> .harness/feature_list.json (Gắn nhãn complexity + dependencies, mặc định "failing")
+   │
+   ▼
+[2. INITIALIZER AGENT] (Fresh context)
+   ├──> Scaffold dự án + Smoke test + chạy run_verification (exit_code = 0)
+   └──> Git Root Checkpoint Commit
+   │
+   ▼
+┌─────────── VÒNG LẶP SHIFT-CHANGE (TUẦN TỰ HOẶC SONG SONG TRÊN GIT WORKTREES) ───────────┐
+│                                                                                         │
+│  [2.5 BIDIRECTIONAL SPRINT CONTRACT NEGOTIATION]                                        │
+│     Generator đề xuất kế hoạch code & test ──> Evaluator thẩm định & ký duyệt           │
+│     └──> Lưu .harness/sprint_contract.json + Khóa bất biến feature_list.json            │
+│                                                                                         │
+│  [3. GENERATOR AGENT] (Fresh Context + ComplexityRouter chọn Fast/Frontier Model)       │
+│     ├──> Công cụ: Jailed FS, Scrubbed Shell, DevServer, Playwright E2E, MCP, Subagents  │
+│     ├──> Lifecycle Hooks: PreToolUse (exit 2 chặn lệnh) & PostToolUse (tự chạy linter)  │
+│     ├──> Adaptive Context Compaction: Nén thông minh nếu phiên đơn chạm ngưỡng token    │
+│     └──> Gọi submit_sprint bàn giao code + bằng chứng test                              │
+│                                                                                         │
+│  [4. ADVERSARIAL EVALUATOR / MULTI-JUDGE VOTING PANEL] (Fresh Context, Read-Only FS!)   │
+│     ├──> Tự đọc source, tự bật start_dev_server + chạy browser_e2e_audit / pytest       │
+│     └──> Chấm 5 chiều có ĐIỂM SÀN CỨNG (Hard Floors):                                   │
+│          1. Functional Correctness   2. Acceptance Criteria   3. Verification Evidence  │
+│          4. Code Quality & Safety    5. Product Depth & UX                              │
+│            ├── ĐẠT TẤT CẢ SÀN ──> Cập nhật "passing" + Git Commit / Merge Worktree      │
+│            └── RỚT BẤT KỲ SÀN ──> Ghi lỗi chi tiết để ca Generator mới tự phục hồi!     │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Chạy thử ngay (Offline Demo đầy đủ các pha — Không cần API Key)
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+
+# Chạy mô phỏng đầy đủ: Planner -> Initializer -> Đàm phán Sprint Contract ->
+# Sprint 1 bị QA từ chối do vi phạm điểm sàn -> Sprint 2 tự sửa lỗi -> Git Checkpoints
+harness demo
+
+# Xem bảng trạng thái Feature, Project Rules, Telemetry và lịch sử Git
+harness status --workspace .\demo_workspace
+
+# Xem chi tiết token, Extended Thinking tokens và chi phí USD từng phiên
+harness telemetry --workspace .\demo_workspace
+```
+
+---
+
+## 3. Các lệnh CLI & Tính năng Nâng cao
+
+### Chạy dự án thực tế với Đa mô hình, Parallel Worktrees & Multi-Judge Voting
+```powershell
+# Tạo file harness.toml mẫu chứa đầy đủ cấu hình Roles, Hooks, Rubric Floors & MCP
+harness init-config --force
+
+# Chạy full pipeline với 2 Git Worktrees song song (-j 2) và hội đồng 3 giám khảo QA (--judges 3)
+harness run "Xây dựng ứng dụng Web Todo bằng FastAPI + HTML/JS kèm pytest" `
+  --workspace .\todo_app `
+  --parallel 2 `
+  --judges 3
+```
+
+### Điều khiển từng bước (Human-in-the-Loop) & Replay Session Log
+```powershell
+harness plan "Xây dựng thư viện Rate Limiter" -w .\limiter
+harness bootstrap -w .\limiter
+harness step -w .\limiter
+harness evaluate -w .\limiter --feature F-001
+
+# Kiểm tra & tái tạo trạng thái hội thoại từ Durable Event Log (.jsonl)
+harness inspect-session .\demo_workspace\.harness\logs\<ten_file>.jsonl
+```
+
+### Tích hợp Quy tắc dự án (`HARNESS.md` / `CLAUDE.md`), Lifecycle Hooks & MCP (`@playwright/mcp`)
+1. **Quy tắc dự án phân cấp:** Đặt file `HARNESS.md`, `CLAUDE.md`, hoặc `.harness/rules/*.md` trong thư mục dự án — Harness sẽ tự động nạp vào system prompt của mọi Agent.
+2. **Lifecycle Hooks (`harness.toml`):**
+   ```toml
+   [[hooks]]
+   event = "PostToolUse"
+   matcher = "write_file|edit_file"
+   command = "ruff check ."
+   ```
+   *(Nếu hook `PreToolUse` trả về mã thoát `2`, lời gọi công cụ sẽ bị chặn ngay lập tức và trả lý do về cho Model).*
+3. **External MCP Servers (`harness.toml`):**
+   ```toml
+   [[mcp_servers]]
+   name = "playwright"
+   command = "npx"
+   args = ["-y", "@playwright/mcp@latest", "--headless"]
+   enabled = true
+   ```
+
+---
+
+## 4. Ánh xạ Mã nguồn với Nghiên cứu của Anthropic
+
+| Thành phần trong `c:\harness` | Nguyên lý Anthropic tương ứng |
+| :--- | :--- |
+| `src/harness/session/events.py` | **Managed Agents Session Plane:** Append-only event stream (`seq`), crash-recovery replay, USD cost telemetry |
+| `src/harness/tools/shell.py` | **Managed Agents Hands Plane:** Lọc bỏ `*_API_KEY`/`*_SECRET` khỏi child env + quản lý `DevServerManager` |
+| `src/harness/tools/browser.py` | **Playwright Evaluator:** Chạy Chromium headless bắt `console.error`, thao tác UI, chụp ảnh `.harness/screenshots/` |
+| `src/harness/mcp/client.py` | **Model Context Protocol:** JSON-RPC 2.0 stdio client gắn mọi MCP server ngoài vào `ToolRegistry` |
+| `src/harness/core/hooks.py` | **Claude Code Hooks:** `PreToolUse` (exit 2 block), `PostToolUse` (auto-lint), `PreSprint`, `PostSprint`, `OnStop` |
+| `src/harness/core/compaction.py` | **Hybrid Context Strategy:** Nén các lượt tìm kiếm giữa ca khi chạm ngưỡng token + Reset 100% khi sang ca mới |
+| `src/harness/memory/project_rules.py` | **Hierarchical Memory:** Tự động nạp `HARNESS.md`, `CLAUDE.md`, `AGENTS.md`, `.harness/rules/*.md` |
+| `src/harness/tools/subagent.py` | **Orchestrator-Workers / Subagents:** Công cụ `delegate_subagent` (`explorer` / `verifier`) giữ sạch context chính |
+| `src/harness/workflows/patterns.py` | **Building Effective Agents:** `ComplexityRouter`, `PromptChain`, `ParallelSectioning`, `ParallelVoting`, `EvaluatorOptimizer` |
+| `src/harness/agents/roles.py` | **Sprint Contract Negotiation:** Đàm phán hai chiều Generator ↔ Evaluator trước khi viết code |
+| `src/harness/orchestrator.py` | **5D Hard-Floor Rubric & Parallel Git Worktrees:** Chấm điểm sàn cứng 5 chiều & chạy song song nhiều nhánh worktree |

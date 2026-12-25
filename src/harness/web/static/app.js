@@ -1,0 +1,915 @@
+/* Agent Harness Studio — Frontend ES Module (DeepSeek Harness UX) */
+
+const state = {
+  appRoot: "",
+  activeWorkspaceId: null,
+  workspaces: [],
+  settings: null,
+  snapshot: null,
+  slashCommands: [],
+  selectedMode: "run",
+  running: false,
+  eventSource: null,
+  events: [],
+  skills: [],
+  selectedSkillCat: "All",
+  acItems: [],
+  acIndex: 0,
+  acTriggerStart: -1,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function esc(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function toast(msg, ms = 2800) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => el.classList.add("hidden"), ms);
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "content-type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `Lỗi HTTP ${res.status}`);
+  }
+  return data;
+}
+
+/* ==================== INITIALIZATION ==================== */
+async function init() {
+  initTheme();
+  bindEvents();
+  await loadState();
+  await loadSkills();
+  if (state.activeWorkspaceId) {
+    await refreshSnapshot();
+  }
+  await replayExistingEvents();
+  connectSSE();
+}
+
+function initTheme() {
+  const saved = localStorage.getItem("harness_theme") || "light";
+  document.documentElement.dataset.theme = saved;
+}
+
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("harness_theme", next);
+}
+
+async function loadState() {
+  const data = await api("/api/state");
+  state.appRoot = data.app_root;
+  state.activeWorkspaceId = data.active_workspace_id;
+  state.workspaces = data.workspaces;
+  state.settings = data.settings;
+  state.slashCommands = data.slash_commands || [];
+  setRunningState(Boolean(data.run_status?.running), data.run_status?.mode);
+  renderWorkspaces();
+  renderSidebarProvider();
+}
+
+async function refreshSnapshot() {
+  if (!state.activeWorkspaceId) return;
+  try {
+    const snap = await api(`/api/workspaces/${state.activeWorkspaceId}/snapshot`);
+    state.snapshot = snap;
+    renderTopbar();
+    renderInspector();
+    renderRules();
+    renderLogsList();
+  } catch (err) {
+    toast(`Không đọc được workspace: ${err.message}`);
+  }
+}
+
+async function loadSkills(query = "") {
+  try {
+    const data = await api(`/api/skills?q=${encodeURIComponent(query)}`);
+    state.skills = data.skills || [];
+    $("#nav-skills-count").textContent = String(data.total ?? state.skills.length);
+    renderSkills();
+  } catch {
+    /* ignore */
+  }
+}
+
+async function replayExistingEvents() {
+  try {
+    const data = await api("/api/runs/events");
+    if (Array.isArray(data.events) && data.events.length > 0) {
+      state.events = data.events;
+      renderAllEvents();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ==================== SSE REAL-TIME STREAM ==================== */
+function connectSSE() {
+  if (state.eventSource) state.eventSource.close();
+  const es = new EventSource("/api/runs/stream");
+  state.eventSource = es;
+
+  es.addEventListener("hello", () => {
+    $("#conn-dot").classList.add("online");
+  });
+
+  es.addEventListener("harness", (evt) => {
+    const envelope = JSON.parse(evt.data);
+    handleIncomingEvent(envelope);
+  });
+
+  es.onerror = () => {
+    $("#conn-dot").classList.remove("online");
+  };
+}
+
+function handleIncomingEvent(envelope) {
+  state.events.push(envelope);
+  const { event, data } = envelope;
+
+  if (event === "run_started") {
+    setRunningState(true, data.mode);
+    $("#welcome-state").classList.add("hidden");
+    $("#btn-clear-timeline").classList.remove("hidden");
+    if (data.workspace_id && data.workspace_id !== state.activeWorkspaceId) {
+      state.activeWorkspaceId = data.workspace_id;
+      loadState();
+    }
+  } else if (event === "run_complete" || event === "run_error" || event === "run_stopped") {
+    setRunningState(false, null);
+    refreshSnapshot();
+  } else if (event === "phase_complete" || event === "sprint_passed" || event === "sprint_rejected") {
+    refreshSnapshot();
+  }
+
+  appendEventNode(envelope);
+  const scroll = $("#timeline-scroll");
+  scroll.scrollTop = scroll.scrollHeight;
+}
+
+function setRunningState(running, mode) {
+  state.running = running;
+  $("#run-badge").classList.toggle("hidden", !running);
+  if (mode) $("#run-badge-text").textContent = `Đang chạy (${mode})`;
+  $("#btn-stop-run").classList.toggle("hidden", !running);
+  $("#btn-send-run").disabled = running;
+  $("#btn-quick-demo").disabled = running;
+}
+
+/* ==================== RENDERING ==================== */
+function renderWorkspaces() {
+  const host = $("#workspace-list");
+  if (!state.workspaces.length) {
+    host.innerHTML = `<div class="empty-note">Chưa có workspace nào. Nhấn <strong>+ Thêm</strong> để chọn thư mục.</div>`;
+    return;
+  }
+  host.innerHTML = state.workspaces
+    .map(
+      (ws) => `
+      <div class="ws-item ${ws.id === state.activeWorkspaceId ? "active" : ""}" data-ws-id="${esc(ws.id)}" role="option" aria-selected="${ws.id === state.activeWorkspaceId}">
+        <div class="ws-info">
+          <div class="ws-name">${esc(ws.name)}</div>
+          <div class="ws-sub">${esc(ws.path)}</div>
+        </div>
+        ${ws.exists ? "" : `<span class="ws-missing">Thiếu</span>`}
+        <button class="ws-del" data-del-ws="${esc(ws.id)}" title="Gỡ khỏi danh sách (không xoá file trên đĩa)">✕</button>
+      </div>`
+    )
+    .join("");
+}
+
+function renderSidebarProvider() {
+  if (!state.settings) return;
+  const gen = state.settings.roles?.generator || {};
+  const keys = state.settings.api_keys || {};
+  const activeKeyConfigured = Boolean(keys[gen.provider]?.configured);
+  const dot = $("#conn-dot");
+  dot.classList.remove("online", "warn", "offline");
+  if (gen.provider === "ollama" || gen.provider === "mock") {
+    dot.classList.add("online");
+    $("#sidebar-model-label").textContent = `${gen.provider} · ${gen.model}`;
+  } else if (activeKeyConfigured) {
+    dot.classList.add("online");
+    $("#sidebar-model-label").textContent = `${gen.provider} · ${gen.model}`;
+  } else {
+    dot.classList.add("warn");
+    $("#sidebar-model-label").textContent = `${gen.provider} · chưa đặt key`;
+  }
+}
+
+function renderTopbar() {
+  const ws = state.snapshot?.workspace;
+  $("#topbar-ws-name").textContent = state.snapshot?.project_name || ws?.name || "Chưa chọn workspace";
+  $("#topbar-ws-path").textContent = ws?.path || "";
+}
+
+function renderAllEvents() {
+  const feed = $("#timeline-feed");
+  feed.innerHTML = "";
+  const hasEvents = state.events.length > 0;
+  $("#welcome-state").classList.toggle("hidden", hasEvents);
+  $("#btn-clear-timeline").classList.toggle("hidden", !hasEvents);
+  for (const env of state.events) appendEventNode(env);
+  const scroll = $("#timeline-scroll");
+  scroll.scrollTop = scroll.scrollHeight;
+}
+
+function appendEventNode(envelope) {
+  const { event, data } = envelope;
+  const feed = $("#timeline-feed");
+  const el = document.createElement("div");
+
+  if (event === "run_started") {
+    el.className = "ev-card ev-phase";
+    el.innerHTML = `<span>Bắt đầu · ${esc(data.mode?.toUpperCase())} (${esc(data.workspace_name)})</span><span class="ev-meta">${esc(data.goal || "")}</span>`;
+  } else if (event === "phase_start") {
+    el.className = "ev-card ev-phase";
+    el.innerHTML = `<span>Pha ${esc(String(data.phase).toUpperCase())}</span><span class="ev-meta">${esc(data.model || "")}</span>`;
+  } else if (event === "phase_complete") {
+    el.className = "ev-card";
+    el.innerHTML = `<div class="ev-title"><span class="badge passing">Xong</span><span>Hoàn tất pha ${esc(data.phase)}</span><span class="ev-meta">${Number(data.tokens || 0).toLocaleString()} tokens</span></div>`;
+  } else if (event === "contract_negotiation") {
+    el.className = "ev-card";
+    el.innerHTML = `<div class="ev-title"><span class="badge neutral">Hợp đồng</span><span>Sprint #${esc(data.sprint)} · Đàm phán Sprint Contract cho ${esc(data.feature_id)}</span></div>`;
+  } else if (event === "sprint_start") {
+    el.className = "ev-card ev-sprint";
+    el.innerHTML = `
+      <div class="ev-title">
+        <span>Sprint #${esc(data.sprint)} · ${esc(data.feature_id)}: ${esc(data.title)}</span>
+        <span class="badge neutral">Lần ${esc(data.attempt)}</span>
+        ${data.negotiated ? `<span class="badge passing">Đã ký Contract</span>` : ""}
+        ${data.worktree ? `<span class="badge neutral">Worktree</span>` : ""}
+      </div>
+      <div class="ev-body">Generator model: <code>${esc(data.generator_model)}</code></div>`;
+  } else if (event === "evaluation_start") {
+    el.className = "ev-card";
+    el.innerHTML = `<div class="ev-title"><span class="badge neutral">Adversarial QA</span><span>Kiểm toán độc lập ${esc(data.feature_id)}</span><span class="ev-meta">${esc(data.judges || 1)} giám khảo · read-only</span></div>`;
+  } else if (event === "assistant_thinking") {
+    el.className = "ev-think";
+    el.innerHTML = `<details><summary>Suy luận nội bộ (${esc(data.role)})</summary><pre>${esc(data.thinking)}</pre></details>`;
+  } else if (event === "tool_call") {
+    el.className = "ev-tool";
+    const preview = Object.entries(data.args || {})
+      .map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 56)}`)
+      .join(", ");
+    el.innerHTML = `<div class="ev-tool-head"><span class="role-tag">${esc(data.role)}</span><strong>${esc(data.tool)}</strong><span class="tool-args">${esc(preview)}</span></div>`;
+  } else if (event === "hook_blocked") {
+    el.className = "ev-card ev-fail";
+    el.innerHTML = `<div class="ev-title"><span>Hook chặn công cụ ${esc(data.tool)}</span></div><div class="ev-body">${esc(data.reason)}</div>`;
+  } else if (event === "context_compacted") {
+    el.className = "ev-card";
+    el.innerHTML = `<div class="ev-title"><span class="badge neutral">Compaction</span><span>Đã nén context giữa phiên cho ${esc(data.role)} (lần ${esc(data.compactions)})</span></div>`;
+  } else if (event === "sprint_passed") {
+    el.className = "ev-card ev-pass";
+    el.innerHTML = `<div class="ev-title"><span class="badge passing">ĐẠT QA</span><span>${esc(data.feature_id)} · Điểm: ${esc(data.score)}/10</span>${data.commit_sha ? `<span class="ev-meta">git ${esc(data.commit_sha)}</span>` : ""}</div>`;
+  } else if (event === "sprint_rejected") {
+    el.className = "ev-card ev-fail";
+    const items = (data.defects || []).map((d) => `<li>${esc(d)}</li>`).join("");
+    el.innerHTML = `<div class="ev-title"><span class="badge blocked">CHƯA ĐẠT QA</span><span>${esc(data.feature_id)} · Điểm: ${esc(data.score)}/10 → ${esc(data.next_status)}</span></div>${items ? `<ul class="ev-defects">${items}</ul>` : ""}`;
+  } else if (event === "run_complete") {
+    el.className = "ev-card ev-pass";
+    const summary =
+      data.mode === "demo" || data.mode === "run"
+        ? `<span><strong>${esc(data.passing_features)}/${esc(data.total_features)}</strong> tính năng đạt</span><span><strong>${esc(data.sprints_executed)}</strong> ca Sprint</span><span><strong>${Number(data.total_tokens_used || 0).toLocaleString()}</strong> tokens</span><span>Chi phí ước tính: <strong>$${Number(data.estimated_cost_usd || 0).toFixed(4)}</strong></span>`
+        : `<span>Chế độ <strong>${esc(data.mode)}</strong> đã hoàn tất.</span>`;
+    el.innerHTML = `<div class="ev-title"><span class="badge passing">Hoàn tất</span><span>${esc(data.project_name || "Phiên chạy xong")}</span></div><div class="ev-summary-metrics">${summary}</div>`;
+  } else if (event === "run_error") {
+    el.className = "ev-card ev-error";
+    el.innerHTML = `<div class="ev-title"><span>Lỗi thực thi</span></div><div class="ev-body">${esc(data.message)}</div>`;
+  } else if (event === "run_stopped") {
+    el.className = "ev-card";
+    el.innerHTML = `<div class="ev-title"><span class="badge failing">Đã dừng</span><span>${esc(data.message)}</span></div>`;
+  } else {
+    return;
+  }
+
+  feed.appendChild(el);
+}
+
+function renderInspector() {
+  const s = state.snapshot;
+  if (!s) return;
+
+  // Features tab
+  const c = s.counts || { total: 0, passing: 0 };
+  const pct = c.total ? Math.round((c.passing / c.total) * 100) : 0;
+  $("#feature-progress-summary").innerHTML = `
+    <div class="progress-text"><span>Tiến độ tính năng</span><span>${c.passing}/${c.total} đạt (${pct}%)</span></div>
+    <div class="progress-bar-track"><div class="progress-bar-fill" style="width:${pct}%"></div></div>`;
+
+  const fHost = $("#feature-list");
+  if (!s.features.length) {
+    fHost.innerHTML = `<div class="empty-note">Chưa có feature list. Hãy chạy <strong>Demo</strong> hoặc <strong>Lập kế hoạch</strong>.</div>`;
+  } else {
+    fHost.innerHTML = s.features
+      .map(
+        (f) => `
+        <details class="feat-card">
+          <summary>
+            <div class="feat-top">
+              <span class="feat-id">${esc(f.id)} · ${esc(f.complexity)}</span>
+              <span class="badge ${esc(f.status)}">${esc(f.status)}</span>
+            </div>
+            <div class="feat-title">${esc(f.title)}</div>
+          </summary>
+          <div class="feat-detail">
+            <div>${esc(f.description)}</div>
+            <ul>${(f.acceptance_criteria || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+            <div>Số lần thử: <strong>${esc(f.attempts)}</strong>${f.commit_sha ? ` · Commit: <code>${esc(f.commit_sha)}</code>` : ""}</div>
+            ${f.last_evaluator_feedback ? `<div class="feat-feedback">${esc(f.last_evaluator_feedback)}</div>` : ""}
+          </div>
+        </details>`
+      )
+      .join("");
+  }
+
+  // Env tab
+  $("#env-ws-path").textContent = s.workspace?.path || "-";
+  $("#env-rules-status").textContent = s.has_project_rules
+    ? `Đã nạp ${s.rules?.length || 0} file quy tắc dự án.`
+    : "Chưa có HARNESS.md hoặc .harness/rules/*.md.";
+  $("#env-verify-cmd").textContent = s.verification_command || "(chưa thiết lập)";
+  $("#env-git-log").textContent = s.git_log || "(chưa có commit)";
+  $("#env-contract-json").textContent = s.sprint_contract
+    ? JSON.stringify(s.sprint_contract, null, 2)
+    : "(chưa ký hợp đồng)";
+
+  // Files tab
+  const fileHost = $("#file-list");
+  fileHost.innerHTML = (s.files || [])
+    .map(
+      (f) =>
+        `<button class="file-row" data-open-file="${esc(f.path)}"><span>${esc(f.path)}</span><span>${f.size} B</span></button>`
+    )
+    .join("") || `<div class="empty-note">Workspace đang trống.</div>`;
+
+  // Telemetry tab
+  const t = s.telemetry || {};
+  $("#telemetry-cards").innerHTML = `
+    <div class="metric-box"><span>Phiên chạy</span><strong>${t.sessions || 0}</strong></div>
+    <div class="metric-box"><span>Ước tính chi phí</span><strong>$${Number(t.total_estimated_cost_usd || 0).toFixed(4)}</strong></div>
+    <div class="metric-box"><span>Input / Output</span><strong>${((t.total_input_tokens || 0) + (t.total_output_tokens || 0)).toLocaleString()}</strong></div>
+    <div class="metric-box"><span>Thinking tokens</span><strong>${(t.total_thinking_tokens || 0).toLocaleString()}</strong></div>`;
+
+  $("#telemetry-list").innerHTML = (s.telemetry_entries || [])
+    .slice()
+    .reverse()
+    .map(
+      (e) =>
+        `<div class="telem-row"><span><strong>${esc(e.role)}</strong> ${e.feature_id ? `(${esc(e.feature_id)})` : ""}</span><span class="mono-sm">${(e.input_tokens + e.output_tokens).toLocaleString()} tok</span></div>`
+    )
+    .join("");
+}
+
+function renderRules() {
+  const host = $("#rules-grid");
+  const rules = state.snapshot?.rules || [];
+  if (!rules.length) {
+    host.innerHTML = `<div class="empty-note">Workspace này chưa có quy tắc riêng. Nhấn <strong>+ Tạo quy tắc mới</strong> để thêm.</div>`;
+    return;
+  }
+  host.innerHTML = rules
+    .map(
+      (r) => `
+      <div class="rule-card">
+        <div class="rule-card-head">
+          <code>${esc(r.filename)}</code>
+          ${
+            r.editable
+              ? `<div><button class="text-action" data-edit-rule="${esc(r.filename)}">Sửa</button><button class="text-action" style="color:var(--fail)" data-del-rule="${esc(r.filename)}">Xoá</button></div>`
+              : `<span class="badge neutral">Chỉ đọc</span>`
+          }
+        </div>
+        <p>${esc(r.content)}</p>
+      </div>`
+    )
+    .join("");
+}
+
+function renderSkills() {
+  const host = $("#skills-grid");
+  const filtered = state.skills.filter(
+    (sk) => state.selectedSkillCat === "All" || sk.category === state.selectedSkillCat
+  );
+  if (!filtered.length) {
+    host.innerHTML = `<div class="empty-note">Không tìm thấy skill phù hợp.</div>`;
+    return;
+  }
+  host.innerHTML = filtered
+    .map(
+      (sk) => `
+      <div class="skill-card">
+        <div class="skill-card-head">
+          <strong>${esc(sk.name)}</strong>
+          <span class="badge neutral">${esc(sk.category)}</span>
+        </div>
+        <p>${esc(sk.description || "Không có mô tả.")}</p>
+      </div>`
+    )
+    .join("");
+}
+
+function renderLogsList() {
+  const logs = state.snapshot?.logs || [];
+  $("#nav-logs-count").textContent = String(logs.length);
+  const host = $("#logs-list");
+  if (!logs.length) {
+    host.innerHTML = `<div class="empty-note">Chưa có file log phiên nào.</div>`;
+    return;
+  }
+  host.innerHTML = logs
+    .map(
+      (l) => `<button class="log-item" data-open-log="${esc(l.name)}">${esc(l.name)}</button>`
+    )
+    .join("");
+}
+
+/* ==================== SETTINGS MODAL ==================== */
+function openSettingsModal() {
+  const s = state.settings;
+  if (!s) return;
+  for (const prov of ["anthropic", "gemini", "openai"]) {
+    const info = s.api_keys?.[prov];
+    $(`#status-key-${prov}`).textContent = info?.configured ? `Đã lưu (${info.masked})` : "Chưa đặt";
+    $(`#key-${prov}`).value = "";
+  }
+  $("#url-ollama").value = s.ollama_base_url || "http://localhost:11434/v1";
+
+  const roleLabels = {
+    planner: "Planner (Kiến trúc sư)",
+    initializer: "Initializer (Khởi tạo)",
+    generator: "Generator (Lập trình viên)",
+    evaluator: "Evaluator (Giám khảo QA)",
+  };
+  $("#settings-roles-grid").innerHTML = ["planner", "initializer", "generator", "evaluator"]
+    .map((role) => {
+      const rc = s.roles[role];
+      return `
+      <div class="role-cfg-card">
+        <strong>${roleLabels[role]}</strong>
+        <label class="field"><span>Provider</span>
+          <select data-role="${role}" data-field="provider">
+            ${["anthropic", "gemini", "openai", "ollama", "mock"]
+              .map((p) => `<option value="${p}" ${rc.provider === p ? "selected" : ""}>${p}</option>`)
+              .join("")}
+          </select>
+        </label>
+        <label class="field"><span>Model</span>
+          <input type="text" data-role="${role}" data-field="model" value="${esc(rc.model)}" />
+        </label>
+        <label class="field"><span>Thinking Budget (tokens)</span>
+          <input type="number" min="0" step="512" data-role="${role}" data-field="thinking_budget_tokens" value="${rc.thinking_budget_tokens || 0}" />
+        </label>
+      </div>`;
+    })
+    .join("");
+
+  $("#tog-negotiate").checked = Boolean(s.harness?.negotiate_sprint_contracts);
+  $("#tog-routing").checked = Boolean(s.harness?.enable_complexity_routing);
+  $("#tog-browser").checked = Boolean(s.harness?.enable_browser_qa_tools);
+  $("#tog-rules").checked = Boolean(s.harness?.load_project_rules_md);
+  $("#tog-git").checked = Boolean(s.harness?.auto_git_commit);
+
+  $("#rub-weighted").value = s.rubric?.weighted_pass_threshold ?? 7.5;
+  $("#rub-func").value = s.rubric?.min_functional_correctness ?? 7.0;
+  $("#rub-ac").value = s.rubric?.min_acceptance_criteria ?? 7.5;
+  $("#rub-ver").value = s.rubric?.min_verification_evidence ?? 7.0;
+  $("#rub-qual").value = s.rubric?.min_code_quality_and_safety ?? 6.5;
+  $("#rub-ux").value = s.rubric?.min_product_depth_and_ux ?? 6.5;
+
+  $("#settings-error").classList.add("hidden");
+  $("#modal-settings").classList.remove("hidden");
+}
+
+/* ==================== `/` & `@` AUTOCOMPLETE ==================== */
+function updateAutocomplete() {
+  const input = $("#composer-input");
+  const pos = input.selectionStart || 0;
+  const before = input.value.slice(0, pos);
+  const slashMatch = before.match(/(^|\s)(\/[a-z]*)$/i);
+  const mentionMatch = before.match(/(^|\s)(@[a-zA-Z0-9._/-]*)$/);
+
+  let items = [];
+  if (slashMatch) {
+    const q = slashMatch[2].slice(1).toLowerCase();
+    state.acTriggerStart = pos - slashMatch[2].length;
+    items = state.slashCommands
+      .filter((c) => c.cmd.slice(1).startsWith(q))
+      .map((c) => ({ insert: `${c.cmd} `, title: c.cmd, desc: c.label, mode: c.mode }));
+  } else if (mentionMatch) {
+    const q = mentionMatch[2].slice(1).toLowerCase();
+    state.acTriggerStart = pos - mentionMatch[2].length;
+    const feats = (state.snapshot?.features || []).map((f) => ({
+      insert: `@${f.id} `,
+      title: `@${f.id}`,
+      desc: f.title,
+    }));
+    const files = (state.snapshot?.files || []).slice(0, 60).map((f) => ({
+      insert: `@${f.path} `,
+      title: `@${f.path}`,
+      desc: `${f.size} B`,
+    }));
+    items = [...feats, ...files].filter((it) => it.title.toLowerCase().includes(q)).slice(0, 12);
+  }
+
+  state.acItems = items;
+  state.acIndex = 0;
+  const pop = $("#autocomplete-popover");
+  if (!items.length) {
+    pop.classList.add("hidden");
+    return;
+  }
+  pop.innerHTML = items
+    .map(
+      (it, idx) =>
+        `<button type="button" class="pop-item ${idx === 0 ? "selected" : ""}" data-ac-idx="${idx}"><strong>${esc(it.title)}</strong><span>${esc(it.desc)}</span></button>`
+    )
+    .join("");
+  pop.classList.remove("hidden");
+}
+
+function applyAutocomplete(idx) {
+  const item = state.acItems[idx];
+  if (!item) return;
+  const input = $("#composer-input");
+  const pos = input.selectionStart || 0;
+  const before = input.value.slice(0, state.acTriggerStart);
+  const after = input.value.slice(pos);
+  input.value = `${before}${item.insert}${after}`;
+  const cursor = before.length + item.insert.length;
+  input.setSelectionRange(cursor, cursor);
+  if (item.mode) selectMode(item.mode);
+  $("#autocomplete-popover").classList.add("hidden");
+  state.acItems = [];
+  input.focus();
+}
+
+function selectMode(mode) {
+  state.selectedMode = mode;
+  $$(".mode-pill").forEach((p) => p.classList.toggle("active", p.dataset.mode === mode));
+}
+
+/* ==================== RUN EXECUTION ==================== */
+async function triggerRun(modeOverride = null, goalOverride = null) {
+  let mode = modeOverride || state.selectedMode;
+  let goal = goalOverride !== null ? goalOverride : $("#composer-input").value.trim();
+
+  // Support slash commands typed directly at the start of composer input
+  const cmdMatch = goal.match(/^\/(demo|run|plan|bootstrap|step|evaluate)\b\s*(.*)/i);
+  if (cmdMatch) {
+    mode = cmdMatch[1].toLowerCase();
+    goal = cmdMatch[2].trim();
+  }
+
+  try {
+    await api("/api/runs/start", {
+      method: "POST",
+      body: JSON.stringify({
+        workspace_id: state.activeWorkspaceId,
+        mode,
+        goal,
+        parallel: Number($("#opt-parallel").value),
+        judges: Number($("#opt-judges").value),
+      }),
+    });
+    state.events = [];
+    $("#timeline-feed").innerHTML = "";
+    switchView("studio");
+    if (goalOverride === null) $("#composer-input").value = "";
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+function switchView(viewName) {
+  $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewName));
+  $$(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${viewName}`));
+  $("#app-shell").classList.remove("sidebar-open");
+}
+
+/* ==================== EVENT BINDINGS ==================== */
+function bindEvents() {
+  // Sidebar navigation
+  $$(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
+  $("#btn-open-sidebar").addEventListener("click", () => $("#app-shell").classList.add("sidebar-open"));
+  $("#btn-close-sidebar").addEventListener("click", () => $("#app-shell").classList.remove("sidebar-open"));
+  $("#btn-toggle-theme").addEventListener("click", toggleTheme);
+  $("#btn-toggle-inspector").addEventListener("click", () => {
+    const shell = $("#app-shell");
+    if (window.innerWidth <= 1120) shell.classList.toggle("inspector-mobile-open");
+    else shell.classList.toggle("inspector-collapsed");
+  });
+
+  // Inspector tabs
+  $$(".itab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      $$(".itab").forEach((t) => {
+        const active = t === tab;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", String(active));
+      });
+      $$(".ipane").forEach((p) => p.classList.toggle("active", p.id === `ipane-${tab.dataset.itab}`));
+    });
+  });
+
+  // Native Desktop OS Folder Picker (Electron IPC bridge)
+  if (window.harnessDesktop?.pickFolder) {
+    const browseBtn = $("#btn-browse-folder");
+    browseBtn.classList.remove("hidden");
+    browseBtn.addEventListener("click", async () => {
+      const picked = await window.harnessDesktop.pickFolder();
+      if (picked) {
+        $("#ws-path-input").value = picked;
+        if (!$("#ws-name-input").value.trim()) {
+          const parts = picked.split(/[\\/]/).filter(Boolean);
+          $("#ws-name-input").value = parts[parts.length - 1] || "";
+        }
+      }
+    });
+  }
+
+  // Workspace click / delete
+  $("#workspace-list").addEventListener("click", async (e) => {
+    const delBtn = e.target.closest("[data-del-ws]");
+    if (delBtn) {
+      e.stopPropagation();
+      await api(`/api/workspaces/${delBtn.dataset.delWs}`, { method: "DELETE" });
+      await loadState();
+      await refreshSnapshot();
+      toast("Đã gỡ workspace khỏi danh sách (tệp trên ổ đĩa vẫn giữ nguyên).");
+      return;
+    }
+    const item = e.target.closest("[data-ws-id]");
+    if (!item) return;
+    await api(`/api/workspaces/${item.dataset.wsId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ set_active: true }),
+    });
+    state.activeWorkspaceId = item.dataset.wsId;
+    renderWorkspaces();
+    await refreshSnapshot();
+  });
+
+  // Add workspace modal
+  $("#btn-add-workspace").addEventListener("click", () => {
+    $("#ws-form-error").classList.add("hidden");
+    $("#modal-workspace").classList.remove("hidden");
+    $("#ws-path-input").focus();
+  });
+  $("#form-workspace").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const ws = await api("/api/workspaces", {
+        method: "POST",
+        body: JSON.stringify({
+          path: $("#ws-path-input").value.trim(),
+          name: $("#ws-name-input").value.trim() || null,
+          create_if_missing: $("#ws-create-check").checked,
+        }),
+      });
+      $("#modal-workspace").classList.add("hidden");
+      $("#ws-path-input").value = "";
+      $("#ws-name-input").value = "";
+      await loadState();
+      state.activeWorkspaceId = ws.id;
+      await refreshSnapshot();
+      toast(`Đã chuyển sang workspace "${ws.name}"`);
+    } catch (err) {
+      $("#ws-form-error").textContent = err.message;
+      $("#ws-form-error").classList.remove("hidden");
+    }
+  });
+
+  // Settings modal
+  $("#btn-open-settings").addEventListener("click", openSettingsModal);
+  $("#form-settings").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const roles = {};
+    for (const role of ["planner", "initializer", "generator", "evaluator"]) {
+      const base = { ...state.settings.roles[role] };
+      base.provider = $(`[data-role="${role}"][data-field="provider"]`).value;
+      base.model = $(`[data-role="${role}"][data-field="model"]`).value.trim();
+      base.thinking_budget_tokens = Number($(`[data-role="${role}"][data-field="thinking_budget_tokens"]`).value || 0);
+      roles[role] = base;
+    }
+    try {
+      const res = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({
+          api_keys: {
+            anthropic: $("#key-anthropic").value.trim(),
+            gemini: $("#key-gemini").value.trim(),
+            openai: $("#key-openai").value.trim(),
+          },
+          ollama_base_url: $("#url-ollama").value.trim(),
+          roles,
+          harness: {
+            negotiate_sprint_contracts: $("#tog-negotiate").checked,
+            enable_complexity_routing: $("#tog-routing").checked,
+            enable_browser_qa_tools: $("#tog-browser").checked,
+            load_project_rules_md: $("#tog-rules").checked,
+            auto_git_commit: $("#tog-git").checked,
+          },
+          rubric: {
+            weighted_pass_threshold: Number($("#rub-weighted").value),
+            min_functional_correctness: Number($("#rub-func").value),
+            min_acceptance_criteria: Number($("#rub-ac").value),
+            min_verification_evidence: Number($("#rub-ver").value),
+            min_code_quality_and_safety: Number($("#rub-qual").value),
+            min_product_depth_and_ux: Number($("#rub-ux").value),
+          },
+        }),
+      });
+      state.settings = res.settings;
+      renderSidebarProvider();
+      $("#modal-settings").classList.add("hidden");
+      toast("Đã lưu & áp dụng cài đặt ngay.");
+    } catch (err) {
+      $("#settings-error").textContent = err.message;
+      $("#settings-error").classList.remove("hidden");
+    }
+  });
+
+  // Close modals
+  $$("[data-close-modal]").forEach((btn) =>
+    btn.addEventListener("click", () => $(`#${btn.dataset.closeModal}`).classList.add("hidden"))
+  );
+
+  // Composer & mode pills
+  $$(".mode-pill").forEach((pill) => pill.addEventListener("click", () => selectMode(pill.dataset.mode)));
+  $("#composer-input").addEventListener("input", updateAutocomplete);
+  $("#composer-input").addEventListener("keydown", (e) => {
+    const popVisible = !$("#autocomplete-popover").classList.contains("hidden");
+    if (popVisible && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      state.acIndex =
+        (state.acIndex + (e.key === "ArrowDown" ? 1 : -1) + state.acItems.length) %
+        state.acItems.length;
+      $$(".pop-item").forEach((el, i) => el.classList.toggle("selected", i === state.acIndex));
+      return;
+    }
+    if (popVisible && (e.key === "Tab" || e.key === "Enter")) {
+      e.preventDefault();
+      applyAutocomplete(state.acIndex);
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      triggerRun();
+    }
+  });
+  $("#autocomplete-popover").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ac-idx]");
+    if (btn) applyAutocomplete(Number(btn.dataset.acIdx));
+  });
+  $("#composer-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    triggerRun();
+  });
+  $("#btn-stop-run").addEventListener("click", async () => {
+    await api("/api/runs/stop", { method: "POST" });
+  });
+  $("#btn-quick-demo").addEventListener("click", () => triggerRun("demo", ""));
+  $("#btn-clear-timeline").addEventListener("click", async () => {
+    await api("/api/runs/clear", { method: "POST" });
+    state.events = [];
+    renderAllEvents();
+  });
+
+  // Welcome quick cards
+  $$("[data-preset]").forEach((card) => {
+    card.addEventListener("click", () => {
+      const p = card.dataset.preset;
+      if (p === "demo") triggerRun("demo", "");
+      else if (p === "settings") openSettingsModal();
+      else if (p === "api") {
+        selectMode("run");
+        $("#composer-input").value = "Xây dựng REST API quản lý công việc bằng FastAPI và SQLite kèm bộ test pytest đầy đủ";
+        $("#composer-input").focus();
+      } else if (p === "web") {
+        selectMode("run");
+        $("#composer-input").value = "Xây dựng Web Dashboard theo dõi chi tiêu cá nhân, giao diện đáp ứng, chuẩn WCAG 2.2 AA và Playwright E2E test";
+        $("#composer-input").focus();
+      }
+    });
+  });
+
+  // File preview
+  $("#file-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-open-file]");
+    if (!btn) return;
+    const data = await api(
+      `/api/workspaces/${state.activeWorkspaceId}/file?path=${encodeURIComponent(btn.dataset.openFile)}`
+    );
+    $("#file-preview-name").textContent = data.path;
+    $("#file-preview-content").textContent = data.content;
+    $("#file-preview").classList.remove("hidden");
+  });
+  $("#btn-close-preview").addEventListener("click", () => $("#file-preview").classList.add("hidden"));
+
+  // Skills search & filter
+  let skillTimer;
+  $("#skills-search").addEventListener("input", (e) => {
+    clearTimeout(skillTimer);
+    skillTimer = setTimeout(() => loadSkills(e.target.value), 160);
+  });
+  $("#skill-category-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-cat]");
+    if (!chip) return;
+    state.selectedSkillCat = chip.dataset.cat;
+    $$("#skill-category-chips .chip").forEach((c) => c.classList.toggle("active", c === chip));
+    renderSkills();
+  });
+
+  // Rules Creator Mode
+  $("#btn-new-rule").addEventListener("click", () => {
+    $("#rule-filename").value = "";
+    $("#rule-content").value = "";
+    $("#modal-rule").classList.remove("hidden");
+  });
+  $("#rules-grid").addEventListener("click", async (e) => {
+    const editBtn = e.target.closest("[data-edit-rule]");
+    if (editBtn) {
+      const rule = (state.snapshot?.rules || []).find((r) => r.filename === editBtn.dataset.editRule);
+      if (rule) {
+        $("#rule-filename").value = rule.filename;
+        $("#rule-content").value = rule.content;
+        $("#modal-rule").classList.remove("hidden");
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-rule]");
+    if (delBtn) {
+      await api(`/api/workspaces/${state.activeWorkspaceId}/rules/${encodeURIComponent(delBtn.dataset.delRule)}`, {
+        method: "DELETE",
+      });
+      await refreshSnapshot();
+      toast("Đã xoá quy tắc.");
+    }
+  });
+  $("#form-rule").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api(`/api/workspaces/${state.activeWorkspaceId}/rules`, {
+      method: "POST",
+      body: JSON.stringify({
+        filename: $("#rule-filename").value.trim(),
+        content: $("#rule-content").value,
+      }),
+    });
+    $("#modal-rule").classList.add("hidden");
+    await refreshSnapshot();
+    toast("Đã lưu quy tắc vào .harness/rules/");
+  });
+
+  // Session log replay inspector
+  $("#logs-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-open-log]");
+    if (!btn) return;
+    $$(".log-item").forEach((b) => b.classList.toggle("active", b === btn));
+    const data = await api(
+      `/api/workspaces/${state.activeWorkspaceId}/logs/${encodeURIComponent(btn.dataset.openLog)}`
+    );
+    $("#logs-detail-pane").innerHTML = `
+      <h3 style="margin:0 0 6px">${esc(data.log_name)}</h3>
+      <p class="ev-meta" style="margin:0 0 14px">Role: ${esc(data.role)} · Model: ${esc(data.model)} · Tái tạo: ${esc(data.reconstructed_count)} messages</p>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${(data.events || [])
+          .map(
+            (ev) => `<div class="ev-card"><div class="ev-title"><span class="role-tag">#${ev.seq}</span><strong>${esc(ev.event_type)}</strong><span class="ev-meta">${esc(ev.ts)}</span></div><pre class="code-box" style="margin-top:6px">${esc(JSON.stringify(ev.payload, null, 2).slice(0, 1800))}</pre></div>`
+          )
+          .join("")}
+      </div>`;
+  });
+
+  // Global keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openSettingsModal();
+    } else if (e.key === "Escape") {
+      $$(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
+      $("#autocomplete-popover").classList.add("hidden");
+    }
+  });
+}
+
+init();

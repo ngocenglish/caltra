@@ -1,0 +1,273 @@
+"""
+Workspace, Hot-Reloadable Settings, and Masked Credentials Registry for Harness Studio Web UI.
+Stores studio metadata under `<app_home>/studio_state.json` (default: `c:/harness/.harness/studio_state.json`
+or caller-supplied path) so workspaces, active selection, and sessions persist across restarts.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from harness.config import HarnessConfig, RoleModelConfig
+
+PROVIDER_ENV_KEYS: dict[str, str] = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
+
+
+class WorkspaceEntry(BaseModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
+    name: str
+    path: str
+    added_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+    @property
+    def resolved_path(self) -> Path:
+        return Path(self.path).resolve()
+
+    @property
+    def exists(self) -> bool:
+        return Path(self.path).is_dir()
+
+    def to_public_dict(self) -> dict[str, Any]:
+        p = Path(self.path)
+        exists = p.is_dir()
+        has_harness = (p / ".harness" / "feature_list.json").is_file() if exists else False
+        return {
+            "id": self.id,
+            "name": self.name,
+            "path": str(p),
+            "exists": exists,
+            "initialized": has_harness,
+            "added_at": self.added_at,
+        }
+
+
+class StudioPersistedState(BaseModel):
+    active_workspace_id: str | None = None
+    workspaces: list[WorkspaceEntry] = Field(default_factory=list)
+
+
+class StudioRegistry:
+    """Manages persistent workspaces, live HarnessConfig updates, and safe `.env` secret writes."""
+
+    def __init__(self, base_dir: Path) -> None:
+        self.base_dir = base_dir.resolve()
+        self.state_path = self.base_dir / ".harness" / "studio_state.json"
+        self.config_path = self.base_dir / "harness.toml"
+        self.env_path = self.base_dir / ".env"
+        self.config: HarnessConfig = HarnessConfig.load(
+            self.config_path if self.config_path.exists() else None
+        )
+        self.state: StudioPersistedState = self._load_state()
+        self._bootstrap_default_workspaces()
+
+    def _load_state(self) -> StudioPersistedState:
+        if self.state_path.exists():
+            try:
+                return StudioPersistedState.model_validate_json(
+                    self.state_path.read_text(encoding="utf-8")
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        return StudioPersistedState()
+
+    def _save_state(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(
+            self.state.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+
+    def _bootstrap_default_workspaces(self) -> None:
+        changed = False
+        if not self.state.workspaces:
+            demo_dir = self.base_dir / "demo_workspace"
+            if demo_dir.is_dir():
+                entry = WorkspaceEntry(name="demo_workspace", path=str(demo_dir.resolve()))
+                self.state.workspaces.append(entry)
+                self.state.active_workspace_id = entry.id
+                changed = True
+            else:
+                entry = WorkspaceEntry(name=self.base_dir.name, path=str(self.base_dir))
+                self.state.workspaces.append(entry)
+                self.state.active_workspace_id = entry.id
+                changed = True
+        if self.state.active_workspace_id is None and self.state.workspaces:
+            self.state.active_workspace_id = self.state.workspaces[0].id
+            changed = True
+        if changed:
+            self._save_state()
+
+    # ------------------------------------------------------------------
+    # Workspace CRUD (deleting a workspace never deletes files on disk!)
+    # ------------------------------------------------------------------
+    def list_workspaces(self) -> list[dict[str, Any]]:
+        return [w.to_public_dict() for w in self.state.workspaces]
+
+    def get_workspace(self, workspace_id: str | None) -> WorkspaceEntry | None:
+        if not workspace_id:
+            return None
+        return next((w for w in self.state.workspaces if w.id == workspace_id), None)
+
+    def active_workspace(self) -> WorkspaceEntry | None:
+        ws = self.get_workspace(self.state.active_workspace_id)
+        if ws is None and self.state.workspaces:
+            ws = self.state.workspaces[0]
+            self.state.active_workspace_id = ws.id
+            self._save_state()
+        return ws
+
+    def add_workspace(self, raw_path: str, name: str | None = None, create_if_missing: bool = False) -> WorkspaceEntry:
+        candidate = Path(raw_path).expanduser().resolve()
+        if not candidate.exists():
+            if create_if_missing:
+                candidate.mkdir(parents=True, exist_ok=True)
+            else:
+                raise FileNotFoundError(f"Thư mục không tồn tại: {candidate}")
+        if not candidate.is_dir():
+            raise NotADirectoryError(f"Đường dẫn không phải thư mục: {candidate}")
+
+        # Reuse existing entry if path matches (just like DeepSeek Harness!)
+        for existing in self.state.workspaces:
+            if Path(existing.path).resolve() == candidate:
+                self.state.active_workspace_id = existing.id
+                self._save_state()
+                return existing
+
+        entry = WorkspaceEntry(
+            name=(name or candidate.name or "workspace").strip(),
+            path=str(candidate),
+        )
+        self.state.workspaces.insert(0, entry)
+        self.state.active_workspace_id = entry.id
+        self._save_state()
+        return entry
+
+    def update_workspace(
+        self, workspace_id: str, *, name: str | None = None, path: str | None = None, set_active: bool = False
+    ) -> WorkspaceEntry:
+        ws = self.get_workspace(workspace_id)
+        if ws is None:
+            raise KeyError("Không tìm thấy workspace.")
+        if path is not None:
+            p = Path(path).expanduser().resolve()
+            if not p.is_dir():
+                raise FileNotFoundError(f"Thư mục không tồn tại hoặc không hợp lệ: {p}")
+            ws.path = str(p)
+        if name is not None and name.strip():
+            ws.name = name.strip()
+        if set_active:
+            self.state.active_workspace_id = ws.id
+        self._save_state()
+        return ws
+
+    def remove_workspace(self, workspace_id: str) -> None:
+        self.state.workspaces = [w for w in self.state.workspaces if w.id != workspace_id]
+        if self.state.active_workspace_id == workspace_id:
+            self.state.active_workspace_id = (
+                self.state.workspaces[0].id if self.state.workspaces else None
+            )
+        self._save_state()
+
+    # ------------------------------------------------------------------
+    # Hot-Reloadable Settings & Masked API Key Management
+    # ------------------------------------------------------------------
+    def public_settings(self) -> dict[str, Any]:
+        keys_status: dict[str, dict[str, Any]] = {}
+        for provider, env_name in PROVIDER_ENV_KEYS.items():
+            val = os.getenv(env_name, "").strip()
+            keys_status[provider] = {
+                "env_var": env_name,
+                "configured": bool(val),
+                "masked": f"••••{val[-4:]}" if len(val) >= 6 else ("••••" if val else ""),
+            }
+        return {
+            "roles": self.config.roles.model_dump(),
+            "harness": self.config.harness.model_dump(),
+            "rubric": self.config.rubric.model_dump(),
+            "loop": self.config.loop.model_dump(),
+            "sandbox": {
+                "allow_shell": self.config.sandbox.allow_shell,
+                "scrub_secret_env_vars": self.config.sandbox.scrub_secret_env_vars,
+                "command_timeout_sec": self.config.sandbox.command_timeout_sec,
+            },
+            "hooks": [h.model_dump() for h in self.config.hooks],
+            "mcp_servers": [m.model_dump() for m in self.config.mcp_servers],
+            "api_keys": keys_status,
+            "ollama_base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+            "openai_base_url": os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+        }
+
+    def apply_settings_update(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Update live config + API keys in os.environ and persist `.env` without restarting server."""
+        api_keys = payload.get("api_keys") or {}
+        if isinstance(api_keys, dict):
+            for provider, raw_key in api_keys.items():
+                env_name = PROVIDER_ENV_KEYS.get(provider)
+                if not env_name or raw_key is None:
+                    continue
+                cleaned = str(raw_key).strip()
+                if cleaned == "__CLEAR__":
+                    os.environ.pop(env_name, None)
+                    self._upsert_dotenv(env_name, None)
+                elif cleaned:
+                    os.environ[env_name] = cleaned
+                    self._upsert_dotenv(env_name, cleaned)
+
+        if "ollama_base_url" in payload and str(payload["ollama_base_url"]).strip():
+            url = str(payload["ollama_base_url"]).strip()
+            os.environ["OLLAMA_BASE_URL"] = url
+            self._upsert_dotenv("OLLAMA_BASE_URL", url)
+
+        if "openai_base_url" in payload and str(payload["openai_base_url"]).strip():
+            url = str(payload["openai_base_url"]).strip()
+            os.environ["OPENAI_BASE_URL"] = url
+            self._upsert_dotenv("OPENAI_BASE_URL", url)
+
+        if isinstance(payload.get("roles"), dict):
+            for role_name in ("planner", "initializer", "generator", "evaluator"):
+                if role_name in payload["roles"]:
+                    rcfg = RoleModelConfig.model_validate(payload["roles"][role_name])
+                    setattr(self.config.roles, role_name, rcfg)
+
+        if isinstance(payload.get("harness"), dict):
+            merged_h = {**self.config.harness.model_dump(), **payload["harness"]}
+            self.config.harness = self.config.harness.__class__.model_validate(merged_h)
+
+        if isinstance(payload.get("rubric"), dict):
+            merged_r = {**self.config.rubric.model_dump(), **payload["rubric"]}
+            self.config.rubric = self.config.rubric.__class__.model_validate(merged_r)
+
+        if isinstance(payload.get("loop"), dict):
+            merged_l = {**self.config.loop.model_dump(), **payload["loop"]}
+            self.config.loop = self.config.loop.__class__.model_validate(merged_l)
+
+        return self.public_settings()
+
+    def _upsert_dotenv(self, key: str, value: str | None) -> None:
+        lines: list[str] = []
+        if self.env_path.exists():
+            lines = self.env_path.read_text(encoding="utf-8").splitlines()
+        pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
+        found = False
+        new_lines: list[str] = []
+        for line in lines:
+            if pattern.match(line):
+                found = True
+                if value is not None:
+                    new_lines.append(f"{key}={value}")
+            else:
+                new_lines.append(line)
+        if not found and value is not None:
+            new_lines.append(f"{key}={value}")
+        self.env_path.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")

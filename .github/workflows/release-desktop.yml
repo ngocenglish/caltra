@@ -1,0 +1,92 @@
+name: Release Caltra Desktop App (Windows, macOS, Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build ${{ matrix.os_label }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os_label: Windows
+            runner: windows-latest
+            electron_cmd: npm run dist:win
+            artifact_glob: apps/desktop/dist/*.exe
+          - os_label: macOS
+            runner: macos-latest
+            electron_cmd: npm run dist:mac
+            artifact_glob: apps/desktop/dist/*.dmg
+          - os_label: Linux
+            runner: ubuntu-latest
+            electron_cmd: npm run dist:linux
+            artifact_glob: |
+              apps/desktop/dist/*.AppImage
+              apps/desktop/dist/*.deb
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pyinstaller pillow
+
+      - name: Generate App Icons
+        run: python scripts/generate_icons.py
+
+      - name: Bundle Python Backend Binary
+        run: python scripts/build_backend.py
+
+      - name: Install Electron dependencies
+        working-directory: apps/desktop
+        run: npm install
+
+      - name: Package Desktop Installer
+        working-directory: apps/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: ${{ matrix.electron_cmd }}
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: caltra-${{ matrix.os_label }}
+          path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true

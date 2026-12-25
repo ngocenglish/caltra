@@ -51,7 +51,33 @@ User Goal + HARNESS.md / CLAUDE.md (.harness/rules/*.md)
 
 ---
 
-## 2. Chạy thử ngay (Offline Demo đầy đủ các pha — Không cần API Key)
+## 2. Chạy Desktop App (Windows, macOS, Linux) hoặc CLI
+
+### Desktop App — **Caltra** (Electron + PyInstaller runtime)
+- **Windows:** `apps/desktop/dist/Caltra-0.3.0-Setup-win-x64.exe` & `Caltra-0.3.0-Portable-win-x64.exe`
+- **macOS:** `Caltra-0.3.0-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
+- **Linux:** `Caltra-0.3.0-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
+
+Chạy ở chế độ dev Desktop trực tiếp từ source:
+```bash
+cd apps/desktop
+npm install
+npm start
+```
+
+Đóng gói Desktop App thủ công (Windows/macOS/Linux):
+```bash
+python scripts/generate_icons.py
+python scripts/build_backend.py
+cd apps/desktop
+npm run dist:win   # hoặc dist:mac / dist:linux
+```
+
+*(Tự động phát hành cả 3 hệ điều hành khi đẩy tag `v*` lên GitHub nhờ workflow [.github/workflows/release-desktop.yml](.github/workflows/release-desktop.yml)).*
+
+*(Ngoài ra vẫn giữ chế độ `harness web` và `harness demo` trên dòng lệnh nếu muốn chạy nhanh không mở vỏ Electron).*
+
+Hoặc chạy thử bằng dòng lệnh (không cần API Key):
 
 ```powershell
 .\.venv\Scripts\Activate.ps1

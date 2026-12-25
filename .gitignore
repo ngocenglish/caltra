@@ -8,3 +8,9 @@ build/
 .env
 demo_workspace/
 .harness/logs/
+.harness/studio_state.json
+node_modules/
+apps/desktop/dist/
+apps/desktop/resources/backend/
+apps/desktop/build/*.ico
+apps/desktop/build/*.png

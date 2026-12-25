@@ -403,6 +403,34 @@ def inspect_session_cmd(
     )
 
 
+@app.command("web")
+def web_cmd(
+    host: Annotated[str, typer.Option("--host", help="Bind address (default local-only 127.0.0.1)")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Web UI port (matches DeepSeek Harness default 3080)")] = 3080,
+    no_open: Annotated[bool, typer.Option("--no-open", help="Do not automatically open the browser")] = False,
+) -> None:
+    """Launch the DeepSeek-Harness-inspired Web UI Studio at http://127.0.0.1:3080."""
+    import threading
+    import webbrowser
+    import uvicorn
+    from harness.web.server import create_app
+
+    url = f"http://{host}:{port}"
+    console.print(
+        Panel(
+            f"[bold cyan]Caltra — AI Agent Harness[/bold cyan]\n"
+            f"URL: [underline]{url}[/underline]\n"
+            f"Workspace root: [dim]{Path.cwd().resolve()}[/dim]",
+            border_style="cyan",
+        )
+    )
+    if not no_open and host in ("127.0.0.1", "localhost"):
+        threading.Timer(0.9, lambda: webbrowser.open(url)).start()
+
+    fastapi_app = create_app(base_dir=Path.cwd())
+    uvicorn.run(fastapi_app, host=host, port=port, log_level="info")
+
+
 @app.command("demo")
 def demo_cmd(
     workspace: Annotated[

@@ -1,9 +1,13 @@
 {
   "name": "caltra",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Caltra — Cross-platform AI Agent Harness Desktop App (Windows, macOS, Linux)",
+  "homepage": "https://github.com/ngocenglish/caltra",
   "main": "main.js",
-  "author": "Caltra",
+  "author": {
+    "name": "Caltra",
+    "email": "caltra@users.noreply.github.com"
+  },
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -62,8 +66,12 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
+      "maintainer": "Caltra <caltra@users.noreply.github.com>",
       "target": ["AppImage", "deb"],
       "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "maintainer": "Caltra <caltra@users.noreply.github.com>"
     }
   }
 }

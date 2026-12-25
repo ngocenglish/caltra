@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   build-desktop:
     name: Build ${{ matrix.os_label }}
@@ -90,3 +93,4 @@ jobs:
         with:
           files: release-artifacts/*
           generate_release_notes: true
+          make_latest: "true"

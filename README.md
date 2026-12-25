@@ -54,9 +54,9 @@ User Goal + HARNESS.md / CLAUDE.md (.harness/rules/*.md)
 ## 2. Chạy Desktop App (Windows, macOS, Linux) hoặc CLI
 
 ### Desktop App — **Caltra** (Electron + PyInstaller runtime)
-- **Windows:** `apps/desktop/dist/Caltra-0.3.1-Setup-win-x64.exe` & `Caltra-0.3.1-Portable-win-x64.exe`
-- **macOS:** `Caltra-0.3.1-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
-- **Linux:** `Caltra-0.3.1-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
+- **Windows:** `apps/desktop/dist/Caltra-0.3.2-Setup-win-x64.exe` & `Caltra-0.3.2-Portable-win-x64.exe`
+- **macOS:** `Caltra-0.3.2-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
+- **Linux:** `Caltra-0.3.2-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
 
 Chạy ở chế độ dev Desktop trực tiếp từ source:
 ```bash

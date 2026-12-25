@@ -73,7 +73,7 @@ def main() -> None:
     if os.name != "nt":
         dest.chmod(0o755)
     size_mb = dest.stat().st_size / (1024 * 1024)
-    print(f"✔ Bundled backend binary: {dest} ({size_mb:.1f} MB)")
+    print(f"[OK] Bundled backend binary: {dest} ({size_mb:.1f} MB)")
 
 
 if __name__ == "__main__":

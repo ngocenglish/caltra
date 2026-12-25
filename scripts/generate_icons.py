@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 def _black_bg_to_alpha(img: Image.Image) -> Image.Image:
     """Cleanly strip dark/compressed background noise so only crisp white strokes remain."""
     rgba = img.convert("RGBA")
-    px = rgba.get_flattened_data()
+    px = rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata()
     low, high = 95, 220
     new_px = []
     for r, g, b, a in px:
@@ -88,8 +88,8 @@ def main() -> None:
     logo_alpha.thumbnail((640, 220), Image.Resampling.LANCZOS)
     logo_alpha.save(static_dir / "caltra-logo.png", "PNG")
 
-    print(f"✔ Built clean Caltra icons -> {png_path}, {ico_path}")
-    print(f"✔ Built clean UI assets -> {static_dir / 'caltra-icon.png'}, {static_dir / 'caltra-logo.png'}")
+    print(f"[OK] Built clean Caltra icons -> {png_path}, {ico_path}")
+    print(f"[OK] Built clean UI assets -> {static_dir / 'caltra-icon.png'}, {static_dir / 'caltra-logo.png'}")
 
 
 if __name__ == "__main__":

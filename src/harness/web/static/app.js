@@ -62,15 +62,29 @@ async function init() {
   connectSSE();
 }
 
+function applyThemePref(pref) {
+  localStorage.setItem("harness_theme_pref", pref);
+  const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const effective = pref === "system" ? (sysDark ? "dark" : "light") : pref;
+  document.documentElement.dataset.theme = effective;
+  $$("[data-theme-pref]").forEach((b) => b.classList.toggle("active", b.dataset.themePref === pref));
+}
+
 function initTheme() {
-  const saved = localStorage.getItem("harness_theme") || "light";
-  document.documentElement.dataset.theme = saved;
+  const saved = localStorage.getItem("harness_theme_pref") || localStorage.getItem("harness_theme") || "system";
+  applyThemePref(saved);
+  if (window.matchMedia) {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if ((localStorage.getItem("harness_theme_pref") || "system") === "system") {
+        applyThemePref("system");
+      }
+    });
+  }
 }
 
 function toggleTheme() {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
-  localStorage.setItem("harness_theme", next);
+  applyThemePref(next);
 }
 
 async function loadState() {
@@ -148,7 +162,7 @@ function handleIncomingEvent(envelope) {
 
   if (event === "run_started") {
     setRunningState(true, data.mode);
-    $("#welcome-state").classList.add("hidden");
+    $("#studio-stage").classList.remove("is-hero");
     $("#btn-clear-timeline").classList.remove("hidden");
     if (data.workspace_id && data.workspace_id !== state.activeWorkspaceId) {
       state.activeWorkspaceId = data.workspace_id;
@@ -218,15 +232,18 @@ function renderSidebarProvider() {
 
 function renderTopbar() {
   const ws = state.snapshot?.workspace;
-  $("#topbar-ws-name").textContent = state.snapshot?.project_name || ws?.name || "Chưa chọn workspace";
+  const label = state.snapshot?.project_name || ws?.name || "Chưa chọn workspace";
+  $("#topbar-ws-name").textContent = label;
   $("#topbar-ws-path").textContent = ws?.path || "";
+  const heroLabel = $("#hero-ws-label");
+  if (heroLabel) heroLabel.textContent = ws ? ws.name : "Chọn workspace";
 }
 
 function renderAllEvents() {
   const feed = $("#timeline-feed");
   feed.innerHTML = "";
   const hasEvents = state.events.length > 0;
-  $("#welcome-state").classList.toggle("hidden", hasEvents);
+  $("#studio-stage").classList.toggle("is-hero", !hasEvents);
   $("#btn-clear-timeline").classList.toggle("hidden", !hasEvents);
   for (const env of state.events) appendEventNode(env);
   const scroll = $("#timeline-scroll");
@@ -239,62 +256,56 @@ function appendEventNode(envelope) {
   const el = document.createElement("div");
 
   if (event === "run_started") {
-    el.className = "ev-card ev-phase";
-    el.innerHTML = `<span>Bắt đầu · ${esc(data.mode?.toUpperCase())} (${esc(data.workspace_name)})</span><span class="ev-meta">${esc(data.goal || "")}</span>`;
+    el.className = "ev-section-header";
+    el.innerHTML = `<span>${esc(data.mode?.toUpperCase())} · ${esc(data.workspace_name)}</span><span class="ev-section-meta">${esc(data.goal || "")}</span>`;
   } else if (event === "phase_start") {
-    el.className = "ev-card ev-phase";
-    el.innerHTML = `<span>Pha ${esc(String(data.phase).toUpperCase())}</span><span class="ev-meta">${esc(data.model || "")}</span>`;
+    el.className = "ev-section-header";
+    el.innerHTML = `<span>Pha ${esc(String(data.phase).toUpperCase())}</span><span class="ev-section-meta">${esc(data.model || "")}</span>`;
   } else if (event === "phase_complete") {
-    el.className = "ev-card";
-    el.innerHTML = `<div class="ev-title"><span class="badge passing">Xong</span><span>Hoàn tất pha ${esc(data.phase)}</span><span class="ev-meta">${Number(data.tokens || 0).toLocaleString()} tokens</span></div>`;
+    el.className = "ev-row";
+    el.innerHTML = `<div class="ev-row-static"><span class="ev-icon">✓</span><span class="ev-title-inline">Hoàn tất ${esc(data.phase)}</span><span class="ev-dot-sep"></span><span class="ev-summary-inline">${Number(data.tokens || 0).toLocaleString()} tokens</span></div>`;
   } else if (event === "contract_negotiation") {
-    el.className = "ev-card";
-    el.innerHTML = `<div class="ev-title"><span class="badge neutral">Hợp đồng</span><span>Sprint #${esc(data.sprint)} · Đàm phán Sprint Contract cho ${esc(data.feature_id)}</span></div>`;
+    el.className = "ev-row";
+    el.innerHTML = `<div class="ev-row-static"><span class="ev-icon">◇</span><span class="ev-title-inline">Đàm phán hợp đồng</span><span class="ev-dot-sep"></span><span class="ev-summary-inline">Sprint #${esc(data.sprint)} · ${esc(data.feature_id)}</span></div>`;
   } else if (event === "sprint_start") {
-    el.className = "ev-card ev-sprint";
-    el.innerHTML = `
-      <div class="ev-title">
-        <span>Sprint #${esc(data.sprint)} · ${esc(data.feature_id)}: ${esc(data.title)}</span>
-        <span class="badge neutral">Lần ${esc(data.attempt)}</span>
-        ${data.negotiated ? `<span class="badge passing">Đã ký Contract</span>` : ""}
-        ${data.worktree ? `<span class="badge neutral">Worktree</span>` : ""}
-      </div>
-      <div class="ev-body">Generator model: <code>${esc(data.generator_model)}</code></div>`;
+    el.className = "ev-section-header";
+    el.innerHTML = `<span>Sprint #${esc(data.sprint)} · ${esc(data.feature_id)}: ${esc(data.title)}</span><span class="ev-section-meta">Lần ${esc(data.attempt)}${data.negotiated ? " · Đã ký" : ""}${data.worktree ? " · Worktree" : ""}</span>`;
   } else if (event === "evaluation_start") {
-    el.className = "ev-card";
-    el.innerHTML = `<div class="ev-title"><span class="badge neutral">Adversarial QA</span><span>Kiểm toán độc lập ${esc(data.feature_id)}</span><span class="ev-meta">${esc(data.judges || 1)} giám khảo · read-only</span></div>`;
+    el.className = "ev-row";
+    el.innerHTML = `<div class="ev-row-static"><span class="ev-icon">◎</span><span class="ev-title-inline">Kiểm toán Adversarial QA</span><span class="ev-dot-sep"></span><span class="ev-summary-inline">${esc(data.feature_id)} · ${esc(data.judges || 1)} giám khảo</span></div>`;
   } else if (event === "assistant_thinking") {
-    el.className = "ev-think";
-    el.innerHTML = `<details><summary>Suy luận nội bộ (${esc(data.role)})</summary><pre>${esc(data.thinking)}</pre></details>`;
+    el.className = "ev-row";
+    const snippet = String(data.thinking || "").replace(/\s+/g, " ").slice(0, 72);
+    el.innerHTML = `<details><summary><span class="ev-icon">◌</span><span class="ev-title-inline">Suy luận</span><span class="ev-dot-sep"></span><span class="ev-summary-inline">${esc(snippet)}</span></summary><div class="ev-row-body">${esc(data.thinking)}</div></details>`;
   } else if (event === "tool_call") {
-    el.className = "ev-tool";
+    el.className = "ev-row";
     const preview = Object.entries(data.args || {})
-      .map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 56)}`)
+      .map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 48)}`)
       .join(", ");
-    el.innerHTML = `<div class="ev-tool-head"><span class="role-tag">${esc(data.role)}</span><strong>${esc(data.tool)}</strong><span class="tool-args">${esc(preview)}</span></div>`;
+    el.innerHTML = `<details><summary><span class="ev-icon">›</span><span class="ev-title-inline">${esc(data.tool)}</span><span class="ev-dot-sep"></span><span class="ev-summary-inline">${esc(preview)}</span></summary><div class="ev-row-body">[${esc(data.role)}] ${esc(JSON.stringify(data.args || {}, null, 2))}</div></details>`;
   } else if (event === "hook_blocked") {
     el.className = "ev-card ev-fail";
-    el.innerHTML = `<div class="ev-title"><span>Hook chặn công cụ ${esc(data.tool)}</span></div><div class="ev-body">${esc(data.reason)}</div>`;
+    el.innerHTML = `<div class="ev-title"><span>Hook chặn công cụ ${esc(data.tool)}</span></div><div class="ev-row-body" style="padding-left:0">${esc(data.reason)}</div>`;
   } else if (event === "context_compacted") {
-    el.className = "ev-card";
-    el.innerHTML = `<div class="ev-title"><span class="badge neutral">Compaction</span><span>Đã nén context giữa phiên cho ${esc(data.role)} (lần ${esc(data.compactions)})</span></div>`;
+    el.className = "ev-row";
+    el.innerHTML = `<div class="ev-row-static"><span class="ev-icon">≡</span><span class="ev-title-inline">Đã nén ngữ cảnh</span><span class="ev-dot-sep"></span><span class="ev-summary-inline">${esc(data.role)} · lần ${esc(data.compactions)}</span></div>`;
   } else if (event === "sprint_passed") {
     el.className = "ev-card ev-pass";
-    el.innerHTML = `<div class="ev-title"><span class="badge passing">ĐẠT QA</span><span>${esc(data.feature_id)} · Điểm: ${esc(data.score)}/10</span>${data.commit_sha ? `<span class="ev-meta">git ${esc(data.commit_sha)}</span>` : ""}</div>`;
+    el.innerHTML = `<div class="ev-title"><span class="badge passing">Đạt QA</span><span>${esc(data.feature_id)} · ${esc(data.score)}/10</span>${data.commit_sha ? `<span class="ev-section-meta">git ${esc(data.commit_sha)}</span>` : ""}</div>`;
   } else if (event === "sprint_rejected") {
     el.className = "ev-card ev-fail";
     const items = (data.defects || []).map((d) => `<li>${esc(d)}</li>`).join("");
-    el.innerHTML = `<div class="ev-title"><span class="badge blocked">CHƯA ĐẠT QA</span><span>${esc(data.feature_id)} · Điểm: ${esc(data.score)}/10 → ${esc(data.next_status)}</span></div>${items ? `<ul class="ev-defects">${items}</ul>` : ""}`;
+    el.innerHTML = `<div class="ev-title"><span class="badge blocked">Chưa đạt QA</span><span>${esc(data.feature_id)} · ${esc(data.score)}/10 → ${esc(data.next_status)}</span></div>${items ? `<ul class="ev-defects">${items}</ul>` : ""}`;
   } else if (event === "run_complete") {
     el.className = "ev-card ev-pass";
     const summary =
       data.mode === "demo" || data.mode === "run"
-        ? `<span><strong>${esc(data.passing_features)}/${esc(data.total_features)}</strong> tính năng đạt</span><span><strong>${esc(data.sprints_executed)}</strong> ca Sprint</span><span><strong>${Number(data.total_tokens_used || 0).toLocaleString()}</strong> tokens</span><span>Chi phí ước tính: <strong>$${Number(data.estimated_cost_usd || 0).toFixed(4)}</strong></span>`
+        ? `<span><strong>${esc(data.passing_features)}/${esc(data.total_features)}</strong> tính năng đạt</span><span><strong>${esc(data.sprints_executed)}</strong> ca Sprint</span><span><strong>${Number(data.total_tokens_used || 0).toLocaleString()}</strong> tokens</span><span><strong>$${Number(data.estimated_cost_usd || 0).toFixed(4)}</strong></span>`
         : `<span>Chế độ <strong>${esc(data.mode)}</strong> đã hoàn tất.</span>`;
     el.innerHTML = `<div class="ev-title"><span class="badge passing">Hoàn tất</span><span>${esc(data.project_name || "Phiên chạy xong")}</span></div><div class="ev-summary-metrics">${summary}</div>`;
   } else if (event === "run_error") {
-    el.className = "ev-card ev-error";
-    el.innerHTML = `<div class="ev-title"><span>Lỗi thực thi</span></div><div class="ev-body">${esc(data.message)}</div>`;
+    el.className = "ev-card ev-fail";
+    el.innerHTML = `<div class="ev-title"><span class="badge blocked">Lỗi</span><span>${esc(data.message)}</span></div>`;
   } else if (event === "run_stopped") {
     el.className = "ev-card";
     el.innerHTML = `<div class="ev-title"><span class="badge failing">Đã dừng</span><span>${esc(data.message)}</span></div>`;
@@ -613,6 +624,23 @@ function bindEvents() {
   $("#btn-open-sidebar").addEventListener("click", () => $("#app-shell").classList.add("sidebar-open"));
   $("#btn-close-sidebar").addEventListener("click", () => $("#app-shell").classList.remove("sidebar-open"));
   $("#btn-toggle-theme").addEventListener("click", toggleTheme);
+  $("#btn-new-session").addEventListener("click", async () => {
+    if (!state.running) {
+      await api("/api/runs/clear", { method: "POST" }).catch(() => {});
+      state.events = [];
+      renderAllEvents();
+    }
+    switchView("studio");
+    $("#composer-input").focus();
+  });
+  $("#hero-ws-chip").addEventListener("click", () => {
+    $("#ws-form-error").classList.add("hidden");
+    $("#modal-workspace").classList.remove("hidden");
+    $("#ws-path-input").focus();
+  });
+  $$("[data-theme-pref]").forEach((btn) =>
+    btn.addEventListener("click", () => applyThemePref(btn.dataset.themePref))
+  );
   $("#btn-toggle-inspector").addEventListener("click", () => {
     const shell = $("#app-shell");
     if (window.innerWidth <= 1120) shell.classList.toggle("inspector-mobile-open");

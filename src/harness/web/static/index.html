@@ -15,7 +15,7 @@
 </head>
 <body>
   <div class="app-shell" id="app-shell">
-    <!-- ==================== LEFT SIDEBAR ==================== -->
+    <!-- ==================== LEFT SIDEBAR (DSH CALM NEUTRAL RAIL) ==================== -->
     <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
       <div class="sidebar-header">
         <div class="brand">
@@ -23,6 +23,11 @@
         </div>
         <button class="icon-btn mobile-only" id="btn-close-sidebar" aria-label="Đóng thanh bên">✕</button>
       </div>
+
+      <button class="new-task-btn" id="btn-new-session" title="Bắt đầu phiên mới">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>Phiên mới</span>
+      </button>
 
       <div class="sidebar-section">
         <div class="section-head">
@@ -33,18 +38,17 @@
       </div>
 
       <nav class="sidebar-nav" aria-label="Chế độ xem">
-        <div class="section-head"><span>Không gian làm việc</span></div>
         <button class="nav-item active" data-view="studio">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>Studio &amp; Dòng chạy</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Studio</span>
         </button>
         <button class="nav-item" data-view="skills">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
           <span>Skills &amp; Quy tắc</span>
           <span class="nav-count" id="nav-skills-count">0</span>
         </button>
         <button class="nav-item" data-view="logs">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
           <span>Session Logs</span>
           <span class="nav-count" id="nav-logs-count">0</span>
         </button>
@@ -56,13 +60,13 @@
           <span id="sidebar-model-label">Đang kết nối...</span>
         </div>
         <button class="footer-btn" id="btn-open-settings">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Cài đặt &amp; API Key</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Cài đặt</span>
         </button>
       </div>
     </aside>
 
-    <!-- ==================== MAIN STAGE ==================== -->
+    <!-- ==================== MAIN ROUNDED CANVAS ==================== -->
     <main class="main-stage">
       <header class="topbar">
         <div class="topbar-left">
@@ -77,124 +81,118 @@
           </span>
         </div>
         <div class="topbar-right">
-          <button class="btn-subtle" id="btn-quick-demo" title="Chạy bản mô phỏng 4-Role không cần API key">Chạy Demo</button>
-          <button class="btn-subtle hidden" id="btn-clear-timeline" title="Xoá dòng thời gian hiển thị">Xoá màn hình</button>
+          <button class="btn-subtle" id="btn-quick-demo" title="Chạy bản mô phỏng 4-Role không cần API key">Demo</button>
+          <button class="icon-btn hidden" id="btn-clear-timeline" title="Xoá dòng thời gian" aria-label="Xoá dòng thời gian">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
           <button class="icon-btn" id="btn-toggle-theme" title="Chuyển sáng / tối" aria-label="Chuyển sáng hoặc tối">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
           <button class="icon-btn" id="btn-toggle-inspector" title="Ẩn/hiện bảng kiểm tra" aria-label="Ẩn hoặc hiện bảng kiểm tra">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
           </button>
         </div>
       </header>
 
-      <!-- VIEW 1: STUDIO & LIVE TIMELINE -->
+      <!-- VIEW 1: STUDIO (DSH Centered Hero -> Docked Stream) -->
       <section class="view-panel active" id="view-studio">
-        <div class="timeline-scroll" id="timeline-scroll">
-          <div class="welcome-state" id="welcome-state">
-            <div class="welcome-inner">
-              <h2>Bạn muốn Caltra xây dựng gì hôm nay?</h2>
-              <p>
-                Mỗi yêu cầu được chia nhỏ qua <strong>Planner → Initializer → Đàm phán hợp đồng → Generator ↔ Adversarial QA</strong>.
-                Gõ <code>/</code> để chọn lệnh nhanh hoặc <code>@</code> để đính kèm file, feature.
-              </p>
-              <div class="quick-cards">
-                <button class="quick-card" data-preset="demo">
-                  <strong>Xem Demo 4-Role trực tiếp</strong>
-                  <span>Không cần API key — QA bắt lỗi thiếu ngoại lệ rồi tự sửa ở ca kế tiếp</span>
-                </button>
-                <button class="quick-card" data-preset="api">
-                  <strong>Xây dựng REST API</strong>
-                  <span>FastAPI + SQLite + pytest kiểm thử tự động từng endpoint</span>
-                </button>
-                <button class="quick-card" data-preset="web">
-                  <strong>Xây dựng Web Dashboard</strong>
-                  <span>Giao diện đáp ứng, chuẩn WCAG và kiểm tra trình duyệt Playwright</span>
-                </button>
-                <button class="quick-card" data-preset="settings">
-                  <strong>Cấu hình Model &amp; API Key</strong>
-                  <span>Dùng Claude, Gemini, OpenAI hoặc Ollama — lưu áp dụng ngay</span>
+        <div class="studio-stage is-hero" id="studio-stage">
+          <div class="timeline-scroll" id="timeline-scroll">
+            <div class="welcome-state" id="welcome-state">
+              <div class="welcome-inner">
+                <div class="hero-headline">
+                  <img class="hero-mark" src="/static/caltra-icon.png" alt="" aria-hidden="true" />
+                  <h2>Bạn muốn Caltra xây dựng gì?</h2>
+                </div>
+                <button class="hero-ws-chip" id="hero-ws-chip" title="Chọn hoặc đổi thư mục dự án">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  <span id="hero-ws-label">Chọn workspace</span>
                 </button>
               </div>
             </div>
+            <div class="timeline-feed" id="timeline-feed" aria-live="polite"></div>
           </div>
 
-          <div class="timeline-feed" id="timeline-feed" aria-live="polite"></div>
-        </div>
+          <div class="composer-wrap">
+            <div class="popover hidden" id="autocomplete-popover" role="listbox" aria-label="Gợi ý lệnh hoặc tệp"></div>
 
-        <!-- Bottom Composer (DeepSeek Harness style: / commands, @ mentions, Mode pills) -->
-        <div class="composer-wrap">
-          <div class="popover hidden" id="autocomplete-popover" role="listbox" aria-label="Gợi ý lệnh hoặc tệp"></div>
+            <form class="composer" id="composer-form">
+              <textarea
+                id="composer-input"
+                rows="2"
+                placeholder="Mô tả mục tiêu dự án... gõ / cho lệnh nhanh, @ để gắn tệp hoặc feature"
+                aria-label="Mô tả mục tiêu dự án"
+              ></textarea>
 
-          <form class="composer" id="composer-form">
-            <div class="composer-mode-bar">
-              <div class="mode-pills" role="radiogroup" aria-label="Chế độ thực thi">
-                <button type="button" class="mode-pill active" data-mode="run">Chạy Full</button>
-                <button type="button" class="mode-pill" data-mode="plan">Lập kế hoạch</button>
-                <button type="button" class="mode-pill" data-mode="step">1 Ca Sprint</button>
-                <button type="button" class="mode-pill" data-mode="evaluate">Kiểm toán QA</button>
-                <button type="button" class="mode-pill" data-mode="demo">Demo</button>
+              <div class="composer-bottom">
+                <div class="composer-left-controls">
+                  <div class="mode-pills" role="radiogroup" aria-label="Chế độ thực thi">
+                    <button type="button" class="mode-pill active" data-mode="run">Full</button>
+                    <button type="button" class="mode-pill" data-mode="plan">Kế hoạch</button>
+                    <button type="button" class="mode-pill" data-mode="step">1 Sprint</button>
+                    <button type="button" class="mode-pill" data-mode="evaluate">QA</button>
+                    <button type="button" class="mode-pill" data-mode="demo">Demo</button>
+                  </div>
+                  <label class="inline-opt" title="Số nhánh Git Worktree chạy song song">
+                    <span>Worktree</span>
+                    <select id="opt-parallel" aria-label="Số worktree song song">
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                    </select>
+                  </label>
+                  <label class="inline-opt" title="Số giám khảo Adversarial QA bỏ phiếu">
+                    <span>QA</span>
+                    <select id="opt-judges" aria-label="Số giám khảo QA">
+                      <option value="1">1</option>
+                      <option value="3">3</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="composer-right-controls">
+                  <button type="button" class="stop-circle hidden" id="btn-stop-run" title="Dừng phiên chạy" aria-label="Dừng phiên chạy">
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect width="12" height="12" rx="2"/></svg>
+                  </button>
+                  <button type="submit" class="send-circle" id="btn-send-run" title="Chạy tác vụ (Enter)" aria-label="Chạy tác vụ">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </div>
               </div>
-              <div class="composer-opts">
-                <label class="inline-opt" title="Số nhánh Git Worktree chạy song song">
-                  <span>Worktree</span>
-                  <select id="opt-parallel" aria-label="Số worktree song song">
-                    <option value="1">1</option>
-                    <option value="2">2</option>
-                    <option value="3">3</option>
-                  </select>
-                </label>
-                <label class="inline-opt" title="Số giám khảo Adversarial QA bỏ phiếu">
-                  <span>Giám khảo</span>
-                  <select id="opt-judges" aria-label="Số giám khảo QA">
-                    <option value="1">1</option>
-                    <option value="3">3</option>
-                  </select>
-                </label>
-              </div>
+            </form>
+
+            <div class="hero-quick-row">
+              <button type="button" class="quick-chip" data-preset="demo">Chạy Demo 4-Role</button>
+              <button type="button" class="quick-chip" data-preset="api">REST API FastAPI</button>
+              <button type="button" class="quick-chip" data-preset="web">Web Dashboard</button>
+              <button type="button" class="quick-chip" data-preset="settings">Cài đặt Model &amp; Key</button>
             </div>
-
-            <textarea
-              id="composer-input"
-              rows="2"
-              placeholder="Mô tả ứng dụng bạn muốn xây... (gõ / để xem lệnh, @ để gắn file hoặc feature)"
-              aria-label="Mô tả mục tiêu dự án"
-            ></textarea>
-
-            <div class="composer-footer">
-              <div class="composer-hints">
-                <span><code>/</code> lệnh nhanh</span>
-                <span><code>@</code> tệp &amp; feature</span>
-                <span><code>Ctrl+K</code> cài đặt</span>
-              </div>
-              <div class="composer-actions">
-                <button type="button" class="btn-danger hidden" id="btn-stop-run">Dừng</button>
-                <button type="submit" class="btn-primary" id="btn-send-run">Chạy tác vụ</button>
-              </div>
+            <div class="composer-caption">
+              <span><code>/</code> lệnh</span>
+              <span><code>@</code> tệp &amp; feature</span>
+              <span><code>Ctrl+K</code> cài đặt</span>
             </div>
-          </form>
+          </div>
         </div>
       </section>
 
-      <!-- VIEW 2: SKILLS & RULES HUB ("Everything is a Plugin" & Creator Mode) -->
+      <!-- VIEW 2: SKILLS & RULES HUB -->
       <section class="view-panel" id="view-skills">
         <div class="hub-page">
           <div class="hub-header">
             <div>
               <h2>Skills &amp; Quy tắc dự án</h2>
-              <p>Duyệt các skill đã nạp trên máy và tạo quy tắc <code>.harness/rules/*.md</code> cho workspace đang chọn.</p>
+              <p>Duyệt các skill đã cài và quản lý quy tắc <code>.harness/rules/*.md</code> cho workspace hiện tại.</p>
             </div>
-            <button class="btn-primary" id="btn-new-rule">+ Tạo quy tắc mới</button>
+            <button class="btn-primary" id="btn-new-rule">+ Tạo quy tắc</button>
           </div>
-
           <div class="hub-section">
-            <div class="section-head"><span>Quy tắc đang áp dụng cho workspace</span></div>
+            <div class="section-head"><span>Quy tắc đang áp dụng</span></div>
             <div class="rules-grid" id="rules-grid"></div>
           </div>
-
           <div class="hub-section">
             <div class="skills-toolbar">
-              <input type="search" id="skills-search" placeholder="Tìm skill theo tên hoặc mô tả (react, playwright, flutter, winui...)" aria-label="Tìm kiếm skill" />
+              <input type="search" id="skills-search" placeholder="Tìm skill (react, playwright, flutter, winui...)" aria-label="Tìm kiếm skill" />
               <div class="category-chips" id="skill-category-chips">
                 <button class="chip active" data-cat="All">Tất cả</button>
                 <button class="chip" data-cat="Web">Web</button>
@@ -209,7 +207,7 @@
         </div>
       </section>
 
-      <!-- VIEW 3: DURABLE SESSION LOGS & REPLAY -->
+      <!-- VIEW 3: DURABLE SESSION LOGS -->
       <section class="view-panel" id="view-logs">
         <div class="logs-page">
           <div class="logs-list-pane">
@@ -217,13 +215,13 @@
             <div id="logs-list"></div>
           </div>
           <div class="logs-detail-pane" id="logs-detail-pane">
-            <div class="empty-note">Chọn một phiên log bên trái để xem chuỗi sự kiện có thể khôi phục khi gặp sự cố.</div>
+            <div class="empty-note">Chọn một phiên log bên trái để xem chuỗi sự kiện có thể khôi phục khi sự cố.</div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- ==================== RIGHT INSPECTOR PANEL ==================== -->
+    <!-- ==================== RIGHT INSPECTOR ==================== -->
     <aside class="inspector" id="inspector" aria-label="Bảng kiểm tra môi trường và tiến độ">
       <div class="inspector-tabs" role="tablist">
         <button class="itab active" data-itab="features" role="tab" aria-selected="true">Tính năng</button>
@@ -237,7 +235,6 @@
           <div class="progress-summary" id="feature-progress-summary"></div>
           <div class="feature-list" id="feature-list"></div>
         </div>
-
         <div class="ipane" id="ipane-env">
           <div class="env-card">
             <h3>Thư mục làm việc</h3>
@@ -252,12 +249,11 @@
             <h3>Lịch sử Git Checkpoints</h3>
             <pre class="code-box" id="env-git-log">(chưa có commit)</pre>
           </div>
-          <div class="env-card" id="env-contract-card">
+          <div class="env-card">
             <h3>Sprint Contract mới nhất</h3>
             <pre class="code-box" id="env-contract-json">(chưa ký hợp đồng)</pre>
           </div>
         </div>
-
         <div class="ipane" id="ipane-files">
           <div class="file-list" id="file-list"></div>
           <div class="file-preview hidden" id="file-preview">
@@ -268,10 +264,9 @@
             <pre class="code-box tall" id="file-preview-content"></pre>
           </div>
         </div>
-
         <div class="ipane" id="ipane-telemetry">
           <div class="metric-grid" id="telemetry-cards"></div>
-          <div class="telemetry-table-wrap" id="telemetry-list"></div>
+          <div id="telemetry-list"></div>
         </div>
       </div>
     </aside>
@@ -309,33 +304,30 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: SETTINGS & MODELS (HOT RELOAD) ==================== -->
+  <!-- ==================== MODAL: SETTINGS (WITH DSH APPEARANCE SWITCHER) ==================== -->
   <div class="modal-backdrop hidden" id="modal-settings" role="dialog" aria-modal="true" aria-labelledby="ms-title">
     <div class="modal wide">
       <div class="modal-head">
-        <h3 id="ms-title">Cài đặt Models, API Keys &amp; Rubric</h3>
+        <h3 id="ms-title">Cài đặt</h3>
         <button class="icon-btn" data-close-modal="modal-settings" aria-label="Đóng">✕</button>
       </div>
       <form id="form-settings" class="modal-body">
         <div class="settings-section">
-          <h4>API Keys (lưu cục bộ vào <code>.env</code>, áp dụng ngay không cần khởi động lại)</h4>
+          <h4>Giao diện</h4>
+          <div class="appearance-row" role="radiogroup" aria-label="Chế độ màu">
+            <button type="button" class="appearance-btn" data-theme-pref="light">Sáng</button>
+            <button type="button" class="appearance-btn" data-theme-pref="dark">Tối</button>
+            <button type="button" class="appearance-btn" data-theme-pref="system">Hệ thống</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>API Keys (lưu cục bộ, áp dụng ngay)</h4>
           <div class="key-grid">
-            <label class="field">
-              <span>Anthropic API Key <em id="status-key-anthropic"></em></span>
-              <input type="password" id="key-anthropic" placeholder="sk-ant-... (để trống để giữ nguyên)" autocomplete="off" />
-            </label>
-            <label class="field">
-              <span>Gemini API Key <em id="status-key-gemini"></em></span>
-              <input type="password" id="key-gemini" placeholder="AIza... (để trống để giữ nguyên)" autocomplete="off" />
-            </label>
-            <label class="field">
-              <span>OpenAI API Key <em id="status-key-openai"></em></span>
-              <input type="password" id="key-openai" placeholder="sk-... (để trống để giữ nguyên)" autocomplete="off" />
-            </label>
-            <label class="field">
-              <span>Ollama Base URL</span>
-              <input type="text" id="url-ollama" placeholder="http://localhost:11434/v1" />
-            </label>
+            <label class="field"><span>Anthropic <em id="status-key-anthropic"></em></span><input type="password" id="key-anthropic" placeholder="sk-ant-..." autocomplete="off" /></label>
+            <label class="field"><span>Gemini <em id="status-key-gemini"></em></span><input type="password" id="key-gemini" placeholder="AIza..." autocomplete="off" /></label>
+            <label class="field"><span>OpenAI <em id="status-key-openai"></em></span><input type="password" id="key-openai" placeholder="sk-..." autocomplete="off" /></label>
+            <label class="field"><span>Ollama Base URL</span><input type="text" id="url-ollama" placeholder="http://localhost:11434/v1" /></label>
           </div>
         </div>
 
@@ -370,7 +362,7 @@
         <p class="form-error hidden" id="settings-error"></p>
         <div class="modal-foot">
           <button type="button" class="btn-subtle" data-close-modal="modal-settings">Đóng</button>
-          <button type="submit" class="btn-primary">Lưu &amp; Áp dụng ngay</button>
+          <button type="submit" class="btn-primary">Lưu cài đặt</button>
         </div>
       </form>
     </div>
@@ -384,14 +376,8 @@
         <button class="icon-btn" data-close-modal="modal-rule" aria-label="Đóng">✕</button>
       </div>
       <form id="form-rule" class="modal-body">
-        <label class="field">
-          <span>Tên file (trong <code>.harness/rules/</code>)</span>
-          <input type="text" id="rule-filename" placeholder="ui-conventions.md" required />
-        </label>
-        <label class="field">
-          <span>Nội dung quy tắc (Markdown)</span>
-          <textarea id="rule-content" rows="9" placeholder="# Quy tắc dự án&#10;- Luôn kiểm tra WCAG contrast..." required></textarea>
-        </label>
+        <label class="field"><span>Tên file (trong <code>.harness/rules/</code>)</span><input type="text" id="rule-filename" placeholder="ui-conventions.md" required /></label>
+        <label class="field"><span>Nội dung quy tắc (Markdown)</span><textarea id="rule-content" rows="9" placeholder="# Quy tắc dự án&#10;- Luôn kiểm tra WCAG contrast..." required></textarea></label>
         <div class="modal-foot">
           <button type="button" class="btn-subtle" data-close-modal="modal-rule">Huỷ</button>
           <button type="submit" class="btn-primary">Lưu quy tắc</button>

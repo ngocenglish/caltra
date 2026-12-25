@@ -118,7 +118,7 @@ function createWindow(targetUrl) {
     minHeight: 620,
     title: "Caltra",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    backgroundColor: "#f6f8fb",
+    backgroundColor: "#f9fafb",
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

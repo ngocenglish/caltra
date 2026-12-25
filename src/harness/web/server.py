@@ -133,7 +133,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         registry.config = default_config
     hub = LiveRunHub()
 
-    app = FastAPI(title="Caltra", version="0.3.0")
+    app = FastAPI(title="Caltra", version="0.3.1")
 
     @app.get("/")
     async def index() -> FileResponse:

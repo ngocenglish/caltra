@@ -1,6 +1,6 @@
 {
   "name": "caltra",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Caltra — Cross-platform AI Agent Harness Desktop App (Windows, macOS, Linux)",
   "main": "main.js",
   "author": "Caltra",

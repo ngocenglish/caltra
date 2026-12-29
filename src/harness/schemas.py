@@ -33,11 +33,21 @@ class ToolResult(BaseModel):
     is_error: bool = False
 
 
+class Attachment(BaseModel):
+    """Image or text file attached by a user in a multimodal prompt."""
+
+    name: str
+    media_type: str = "text/plain"
+    data_base64: str | None = None
+    text_content: str | None = None
+
+
 class ChatMessage(BaseModel):
-    """Canonical conversation turn supporting Extended Thinking & compaction markers."""
+    """Canonical conversation turn supporting Extended Thinking, attachments & compaction markers."""
 
     role: MessageRole
     content: str = ""
+    attachments: list[Attachment] = Field(default_factory=list)
     thinking: str = ""
     thinking_signature: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)

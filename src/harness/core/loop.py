@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from harness.config import LoopConfig
+from harness.core.approvals import ApprovalGate
 from harness.core.compaction import ContextCompactor
 from harness.core.hooks import HookEngine
 from harness.llm.base import LLMProvider
-from harness.schemas import ChatMessage, ToolResult
+from harness.schemas import Attachment, ChatMessage, ToolResult
 from harness.session.events import DurableSessionLog
 from harness.tools.base import ToolRegistry
 
@@ -61,6 +62,7 @@ class AgentLoop:
         loop_cfg: LoopConfig,
         logs_dir: Path | None = None,
         hook_engine: HookEngine | None = None,
+        approval_gate: ApprovalGate | None = None,
         on_event: EventCallback | None = None,
     ) -> None:
         self.role_name = role_name
@@ -69,6 +71,7 @@ class AgentLoop:
         self.loop_cfg = loop_cfg
         self.logs_dir = logs_dir
         self.hook_engine = hook_engine
+        self.approval_gate = approval_gate
         self.on_event = on_event
 
     async def run(
@@ -81,6 +84,8 @@ class AgentLoop:
         max_tokens: int = 8192,
         thinking_budget_tokens: int = 0,
         resume_log_file: Path | None = None,
+        initial_attachments: list[Attachment] | None = None,
+        existing_messages: list[ChatMessage] | None = None,
     ) -> SessionResult:
         if resume_log_file is not None and resume_log_file.exists():
             session_id = resume_log_file.stem
@@ -99,8 +104,12 @@ class AgentLoop:
                 if self.logs_dir is not None
                 else None
             )
-            first_msg = ChatMessage(role="user", content=initial_user_prompt)
-            messages = [first_msg]
+            first_msg = ChatMessage(
+                role="user",
+                content=initial_user_prompt,
+                attachments=list(initial_attachments or []),
+            )
+            messages = [*existing_messages, first_msg] if existing_messages else [first_msg]
             if durable_log:
                 durable_log.append(
                     "session_start",
@@ -203,6 +212,22 @@ class AgentLoop:
                                 tool_call_id=call.id,
                                 name=call.name,
                                 output=f"HOOK_BLOCKED: {pre_dec.feedback}",
+                                is_error=True,
+                            )
+                        )
+                        continue
+
+                # 1b. Human-in-the-Loop Approval Gate
+                if self.approval_gate is not None and self.approval_gate.needs_approval(call.name):
+                    approved, note = await self.approval_gate.request_approval(
+                        self.role_name, call.name, call.arguments
+                    )
+                    if not approved:
+                        tool_results.append(
+                            ToolResult(
+                                tool_call_id=call.id,
+                                name=call.name,
+                                output=f"USER_DENIED: {note or 'User rejected tool execution.'}",
                                 is_error=True,
                             )
                         )

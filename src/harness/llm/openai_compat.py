@@ -131,7 +131,32 @@ class OpenAICompatibleProvider(LLMProvider):
         converted: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         for msg in messages:
             if msg.role == "user":
-                converted.append({"role": "user", "content": msg.content})
+                if not msg.attachments:
+                    converted.append({"role": "user", "content": msg.content})
+                else:
+                    user_content: list[dict[str, Any]] = []
+                    extra_texts: list[str] = []
+                    for att in msg.attachments:
+                        if att.media_type.startswith("image/") and att.data_base64:
+                            user_content.append(
+                                {
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": f"data:{att.media_type};base64,{att.data_base64}"
+                                    },
+                                }
+                            )
+                        elif att.text_content is not None:
+                            extra_texts.append(f"[Attached File: {att.name}]\n{att.text_content}")
+                    text_body = msg.content
+                    if extra_texts:
+                        joined = "\n\n".join(extra_texts)
+                        text_body = f"{text_body}\n\n{joined}".strip() if text_body else joined
+                    if text_body:
+                        user_content.insert(0, {"type": "text", "text": text_body})
+                    converted.append(
+                        {"role": "user", "content": user_content or [{"type": "text", "text": "..."}]}
+                    )
             elif msg.role == "assistant":
                 entry: dict[str, Any] = {"role": "assistant", "content": msg.content or None}
                 if msg.tool_calls:

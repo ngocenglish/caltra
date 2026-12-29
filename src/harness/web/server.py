@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import stat
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,29 +24,75 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from harness.agents.chat_agent import run_interactive_chat_turn
 from harness.config import HarnessConfig
+from harness.core.approvals import ApprovalGate, PermissionMode
+from harness.core.hooks import HookEngine
+from harness.llm.factory import create_provider
 from harness.memory.git_ops import GitCheckpointManager
 from harness.memory.project_rules import load_project_rules
 from harness.memory.store import OutOfContextMemory
 from harness.orchestrator import HarnessOrchestrator
-from harness.session.events import DurableSessionLog, TelemetryLedger
+from harness.plugins.manager import PluginManager, PluginManifest, PluginToolSpec
+from harness.schemas import Attachment, ChatMessage, TokenUsage
+from harness.session.events import (
+    DurableSessionLog,
+    TelemetryEntry,
+    TelemetryLedger,
+    estimate_cost_usd,
+)
 from harness.tools.base import SandboxViolationError, resolve_jailed_path
+from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry
 
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 
 
+class AttachmentPayload(BaseModel):
+    name: str
+    media_type: str = "text/plain"
+    data_base64: str = ""
+    text_content: str = ""
+
+
 class RunStartRequest(BaseModel):
     workspace_id: str | None = None
-    mode: str = "run"  # demo | run | plan | bootstrap | step | evaluate
+    mode: str = "chat"  # chat | demo | run | plan | bootstrap | step | evaluate
     goal: str = ""
     feature_id: str | None = None
     parallel: int | None = None
     judges: int | None = None
     clean_demo: bool = True
+    attachments: list[AttachmentPayload] = Field(default_factory=list)
+    permission_mode: str | None = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    decision: str  # allow | allow_session | deny
+    note: str = ""
+
+
+class QuestionAnswerRequest(BaseModel):
+    answer: str
+
+
+class TerminalExecRequest(BaseModel):
+    command: str
+
+
+class PluginToggleRequest(BaseModel):
+    enabled: bool
+
+
+class PluginCreateRequest(BaseModel):
+    id: str
+    name: str
+    description: str
+    system_prompt_addon: str = ""
+    tools: list[PluginToolSpec] = Field(default_factory=list)
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -73,6 +120,8 @@ class LiveRunHub:
         self.active_mode: str | None = None
         self.active_workspace_id: str | None = None
         self.events_history: list[dict[str, Any]] = []
+        self.approval_gate: ApprovalGate | None = None
+        self.chat_histories: dict[str, list[ChatMessage]] = {}
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._task: asyncio.Task[None] | None = None
         self._seq: int = 0
@@ -115,6 +164,8 @@ class LiveRunHub:
         }
 
     async def stop(self) -> bool:
+        if self.approval_gate is not None:
+            self.approval_gate.cancel_all()
         if self._task and not self._task.done():
             self._task.cancel()
             try:
@@ -133,7 +184,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         registry.config = default_config
     hub = LiveRunHub()
 
-    app = FastAPI(title="Caltra", version="0.3.2")
+    app = FastAPI(title="Caltra", version="0.4.0")
 
     @app.get("/")
     async def index() -> FileResponse:
@@ -154,11 +205,14 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
     async def get_state() -> dict[str, Any]:
         active = registry.active_workspace()
         return {
+            "version": "0.4.0",
             "app_root": str(app_root),
             "active_workspace_id": active.id if active else None,
             "workspaces": registry.list_workspaces(),
             "run_status": hub.status_dict(),
             "settings": registry.public_settings(),
+            "permission_mode": registry.state.permission_mode,
+            "disabled_plugins": list(registry.state.disabled_plugins),
             "slash_commands": _slash_commands_catalog(),
         }
 
@@ -378,16 +432,42 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         return {"status": hub.status_dict(), "events": hub.events_history[-250:]}
 
     @app.post("/api/runs/clear")
-    async def clear_run_events() -> dict[str, Any]:
+    async def clear_run_events(
+        workspace_id: str | None = Query(default=None),
+        clear_chat: bool = Query(default=False),
+    ) -> dict[str, Any]:
         if hub.running:
             raise HTTPException(status_code=409, detail="Không thể xoá log khi đang chạy.")
         hub.clear_history()
+        if clear_chat:
+            if workspace_id:
+                hub.chat_histories.pop(workspace_id, None)
+            else:
+                hub.chat_histories.clear()
         return {"ok": True}
 
     @app.post("/api/runs/stop")
     async def stop_run() -> dict[str, Any]:
         stopped = await hub.stop()
         return {"stopped": stopped, "status": hub.status_dict()}
+
+    @app.post("/api/runs/approvals/{approval_id}")
+    async def resolve_run_approval(approval_id: str, req: ApprovalDecisionRequest) -> dict[str, Any]:
+        if hub.approval_gate is None:
+            raise HTTPException(status_code=404, detail="Không có phiên chờ phê duyệt.")
+        ok = hub.approval_gate.resolve_approval(approval_id, req.decision, req.note)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Yêu cầu phê duyệt đã hết hạn hoặc không tồn tại.")
+        return {"ok": True, "approval_id": approval_id, "decision": req.decision}
+
+    @app.post("/api/runs/questions/{question_id}")
+    async def resolve_run_question(question_id: str, req: QuestionAnswerRequest) -> dict[str, Any]:
+        if hub.approval_gate is None:
+            raise HTTPException(status_code=404, detail="Không có câu hỏi đang chờ trả lời.")
+        ok = hub.approval_gate.resolve_question(question_id, req.answer)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Câu hỏi đã hết hạn hoặc không tồn tại.")
+        return {"ok": True, "question_id": question_id}
 
     @app.post("/api/runs/start")
     async def start_run(req: RunStartRequest) -> dict[str, Any]:
@@ -405,11 +485,33 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         goal = req.goal.strip()
         if mode in ("run", "plan") and not goal:
             raise HTTPException(status_code=400, detail="Hãy nhập mô tả mục tiêu cần xây dựng.")
+        if mode == "chat" and not goal and not req.attachments:
+            raise HTTPException(status_code=400, detail="Hãy nhập tin nhắn hoặc đính kèm tệp để Chat.")
 
-        hub.clear_history()
+        perm_mode_str = (req.permission_mode or registry.state.permission_mode or "ask_dangerous").strip()
+        if perm_mode_str not in ("auto", "ask_dangerous", "ask_all"):
+            perm_mode_str = "ask_dangerous"
+        if req.permission_mode:
+            registry.set_permission_mode(perm_mode_str)
+        perm_mode: PermissionMode = perm_mode_str  # type: ignore[assignment]
+
+        if mode != "chat":
+            hub.clear_history()
         hub.running = True
         hub.active_mode = mode
         hub.active_workspace_id = ws.id
+        gate = ApprovalGate(mode=perm_mode, on_event=lambda evt, data: hub.publish(evt, data))
+        hub.approval_gate = gate
+
+        attachments = [
+            Attachment(
+                name=a.name,
+                media_type=a.media_type,
+                data_base64=a.data_base64,
+                text_content=a.text_content,
+            )
+            for a in req.attachments
+        ]
 
         async def _execute_job() -> None:
             try:
@@ -432,6 +534,8 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                 if req.judges is not None:
                     cfg.harness.evaluator_voting_judges = max(1, req.judges)
 
+                disabled_plugins = set(registry.state.disabled_plugins)
+
                 hub.publish(
                     "run_started",
                     {
@@ -440,17 +544,106 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         "workspace_name": ws.name,
                         "workspace_path": str(ws.resolved_path),
                         "goal": goal_text,
+                        "permission_mode": perm_mode,
                     },
                 )
+
+                if mode == "chat":
+                    ws.resolved_path.mkdir(parents=True, exist_ok=True)
+                    provider = create_provider(cfg.roles.generator)
+                    logs_dir = ws.resolved_path / ".harness" / "logs"
+                    screenshots_dir = ws.resolved_path / ".harness" / "screenshots"
+                    hook_engine = HookEngine(ws.resolved_path, cfg.hooks, cfg.sandbox)
+
+                    hub.publish(
+                        "user_turn",
+                        {
+                            "workspace_id": ws.id,
+                            "text": goal_text,
+                            "attachments": [
+                                {
+                                    "name": a.name,
+                                    "media_type": a.media_type,
+                                    "data_base64": a.data_base64 if a.media_type.startswith("image/") else "",
+                                }
+                                for a in attachments
+                            ],
+                        },
+                    )
+                    updated_history, result = await run_interactive_chat_turn(
+                        message=goal_text,
+                        attachments=attachments,
+                        conversation_history=hub.chat_histories.get(ws.id),
+                        workspace_root=ws.resolved_path,
+                        provider=provider,
+                        cfg=cfg,
+                        logs_dir=logs_dir,
+                        screenshots_dir=screenshots_dir,
+                        hook_engine=hook_engine,
+                        approval_gate=gate,
+                        disabled_plugins=disabled_plugins,
+                        on_event=lambda evt, data: hub.publish(evt, data),
+                    )
+                    hub.chat_histories[ws.id] = updated_history
+                    usage_obj = TokenUsage(
+                        input_tokens=result.total_input_tokens,
+                        output_tokens=result.total_output_tokens,
+                        thinking_tokens=result.total_thinking_tokens,
+                    )
+                    total_tokens = (
+                        result.total_input_tokens
+                        + result.total_output_tokens
+                        + result.total_thinking_tokens
+                    )
+                    cost = estimate_cost_usd(cfg.roles.generator.model, usage_obj)
+                    TelemetryLedger(ws.resolved_path / ".harness").record(
+                        TelemetryEntry(
+                            session_id=result.session_id,
+                            role="chat",
+                            feature_id="CHAT",
+                            model=cfg.roles.generator.model,
+                            input_tokens=result.total_input_tokens,
+                            output_tokens=result.total_output_tokens,
+                            thinking_tokens=result.total_thinking_tokens,
+                            compactions=result.compactions_performed,
+                            estimated_cost_usd=cost,
+                            turns=result.turns_used,
+                        )
+                    )
+                    hub.publish(
+                        "assistant_reply",
+                        {
+                            "workspace_id": ws.id,
+                            "text": result.final_text,
+                            "tokens_used": total_tokens,
+                            "turns": result.turns_used,
+                        },
+                    )
+                    hub.publish(
+                        "run_complete",
+                        {
+                            "mode": "chat",
+                            "total_tokens_used": total_tokens,
+                            "estimated_cost_usd": cost,
+                            "turns": result.turns_used,
+                            "summary": result.final_text,
+                        },
+                    )
+                    return
 
                 orch = HarnessOrchestrator(
                     ws.resolved_path,
                     cfg,
                     on_event=lambda evt, data: hub.publish(evt, data),
+                    approval_gate=gate if mode != "demo" else None,
+                    disabled_plugins=disabled_plugins,
                 )
 
                 if mode in ("demo", "run"):
-                    report = await orch.run_full_pipeline(goal_text)
+                    report = await orch.run_full_pipeline(
+                        goal_text,
+                        initial_attachments=attachments or None,
+                    )
                     hub.publish(
                         "run_complete",
                         {
@@ -465,7 +658,10 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         },
                     )
                 elif mode == "plan":
-                    artifact, toks = await orch.run_planning_phase(goal_text)
+                    artifact, toks = await orch.run_planning_phase(
+                        goal_text,
+                        initial_attachments=attachments or None,
+                    )
                     hub.publish(
                         "run_complete",
                         {
@@ -513,11 +709,97 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
             except Exception as exc:  # noqa: BLE001
                 hub.publish("run_error", {"message": str(exc)})
             finally:
+                gate.cancel_all()
+                hub.approval_gate = None
                 hub.running = False
                 hub.active_mode = None
 
         hub._task = asyncio.create_task(_execute_job())
         return {"started": True, "status": hub.status_dict(), "workspace_id": ws.id}
+
+    # ------------------------------------------------------------------
+    # Diff Viewer, Embedded Terminal & Dynamic Plugins
+    # ------------------------------------------------------------------
+    @app.get("/api/workspaces/{workspace_id}/diff")
+    async def get_workspace_diff(workspace_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        return _collect_workspace_diff(ws.resolved_path)
+
+    @app.post("/api/workspaces/{workspace_id}/terminal/exec")
+    async def exec_workspace_terminal(workspace_id: str, req: TerminalExecRequest) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        cmd = req.command.strip()
+        if not cmd:
+            raise HTTPException(status_code=400, detail="Lệnh không được để trống.")
+        ws.resolved_path.mkdir(parents=True, exist_ok=True)
+        started = time.perf_counter()
+        code, output = await execute_guarded_command(cmd, ws.resolved_path, registry.config.sandbox)
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        return {
+            "exit_code": code,
+            "output": output,
+            "cwd": str(ws.resolved_path),
+            "duration_ms": duration_ms,
+        }
+
+    @app.get("/api/workspaces/{workspace_id}/plugins")
+    async def list_workspace_plugins(workspace_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        mgr = PluginManager(ws.resolved_path, disabled_ids=set(registry.state.disabled_plugins))
+        return {"plugins": mgr.list_plugins()}
+
+    @app.post("/api/workspaces/{workspace_id}/plugins/{plugin_id}/toggle")
+    async def toggle_workspace_plugin(
+        workspace_id: str, plugin_id: str, req: PluginToggleRequest
+    ) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        registry.set_plugin_enabled(plugin_id, req.enabled)
+        mgr = PluginManager(ws.resolved_path, disabled_ids=set(registry.state.disabled_plugins))
+        return {"ok": True, "plugins": mgr.list_plugins()}
+
+    @app.post("/api/workspaces/{workspace_id}/plugins")
+    async def create_workspace_plugin(workspace_id: str, req: PluginCreateRequest) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        mgr = PluginManager(ws.resolved_path, disabled_ids=set(registry.state.disabled_plugins))
+        try:
+            saved = mgr.create_plugin(
+                PluginManifest(
+                    id=req.id,
+                    name=req.name,
+                    description=req.description,
+                    system_prompt_addon=req.system_prompt_addon,
+                    tools=req.tools,
+                    builtin=False,
+                    enabled=True,
+                )
+            )
+            return {"plugin": saved.model_dump()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/workspaces/{workspace_id}/plugins/{plugin_id}")
+    async def delete_workspace_plugin(workspace_id: str, plugin_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        mgr = PluginManager(ws.resolved_path, disabled_ids=set(registry.state.disabled_plugins))
+        try:
+            deleted = mgr.delete_plugin(plugin_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Không tìm thấy plugin tùy chỉnh để xóa.")
+        return {"ok": True, "deleted": plugin_id}
 
     @app.get("/api/runs/stream")
     async def stream_events() -> StreamingResponse:
@@ -673,8 +955,80 @@ def _infer_skill_category(name: str, desc: str) -> str:
     return "Engineering"
 
 
+def _collect_workspace_diff(root: Path) -> dict[str, Any]:
+    """Return structured git status and unified diff patches for the workspace."""
+    git_mgr = GitCheckpointManager(root)
+    if not (root / ".git").exists():
+        return {"has_git": False, "branch": None, "files": [], "summary": {"files": 0, "added": 0, "removed": 0}}
+
+    br_res = git_mgr._git("rev-parse", "--abbrev-ref", "HEAD")
+    branch = br_res.stdout.strip() if br_res.returncode == 0 and br_res.stdout.strip() else "HEAD"
+
+    st_res = git_mgr._git("status", "--porcelain")
+    if st_res.returncode != 0:
+        return {"has_git": False, "branch": branch, "files": [], "summary": {"files": 0, "added": 0, "removed": 0}}
+    status_out = st_res.stdout
+
+    entries: list[dict[str, Any]] = []
+    total_added = 0
+    total_removed = 0
+
+    for line in status_out.splitlines():
+        if len(line) < 4:
+            continue
+        code = line[:2].strip() or "M"
+        rel_path = line[3:].strip().strip('"')
+        if " -> " in rel_path:
+            rel_path = rel_path.split(" -> ", 1)[1].strip('"')
+
+        patch = ""
+        if code == "??":
+            fp = root / rel_path
+            if fp.is_file():
+                try:
+                    raw = fp.read_text(encoding="utf-8", errors="replace")
+                    lines = raw.splitlines()[:200]
+                    patch_lines = [f"--- /dev/null", f"+++ b/{rel_path}", f"@@ -0,0 +1,{len(lines)} @@"]
+                    patch_lines.extend(f"+{ln}" for ln in lines)
+                    patch = "\n".join(patch_lines)
+                except OSError:
+                    patch = "(Binary or unreadable untracked file)"
+        else:
+            d_res = git_mgr._git("diff", "HEAD", "--", rel_path)
+            if d_res.returncode != 0 or not d_res.stdout.strip():
+                d_res = git_mgr._git("diff", "--", rel_path)
+            patch = d_res.stdout
+
+        added = 0
+        removed = 0
+        for pline in patch.splitlines():
+            if pline.startswith("+") and not pline.startswith("+++"):
+                added += 1
+            elif pline.startswith("-") and not pline.startswith("---"):
+                removed += 1
+        total_added += added
+        total_removed += removed
+        entries.append(
+            {
+                "path": rel_path,
+                "status": code,
+                "added": added,
+                "removed": removed,
+                "patch": patch[:24000],
+            }
+        )
+
+    return {
+        "has_git": True,
+        "branch": branch,
+        "files": entries,
+        "summary": {"files": len(entries), "added": total_added, "removed": total_removed},
+    }
+
+
 def _slash_commands_catalog() -> list[dict[str, str]]:
     return [
+        {"cmd": "/chat", "label": "Chat tương tác nhiều lượt (đính kèm ảnh/tệp, phê duyệt tool)", "mode": "chat"},
         {"cmd": "/demo", "label": "Chạy Demo 4-Role (không cần API key)", "mode": "demo"},
         {"cmd": "/run", "label": "Chạy tự động toàn bộ Pipeline", "mode": "run"},
         {"cmd": "/plan", "label": "Chỉ lập kế hoạch (Planner -> spec.md & feature_list.json)", "mode": "plan"},

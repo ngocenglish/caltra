@@ -23,6 +23,7 @@ from harness.agents.roles import (
     run_planner_session,
 )
 from harness.config import HarnessConfig
+from harness.core.approvals import ApprovalGate
 from harness.core.hooks import HookEngine
 from harness.core.loop import EventCallback, SessionResult
 from harness.llm.factory import create_provider
@@ -30,6 +31,7 @@ from harness.llm.mock import ScriptedMockProvider
 from harness.memory.git_ops import GitCheckpointManager
 from harness.memory.store import FeatureIntegrityError, OutOfContextMemory
 from harness.schemas import (
+    Attachment,
     EvaluationVerdict,
     FeatureItem,
     FeatureListArtifact,
@@ -79,10 +81,14 @@ class HarnessOrchestrator:
         *,
         on_event: EventCallback | None = None,
         shared_mock: ScriptedMockProvider | None = None,
+        approval_gate: ApprovalGate | None = None,
+        disabled_plugins: set[str] | None = None,
     ) -> None:
         self.workspace_root = workspace_root.resolve()
         self.config = config
         self.on_event = on_event
+        self.approval_gate = approval_gate
+        self.disabled_plugins = set(disabled_plugins or ())
         self.memory = OutOfContextMemory(self.workspace_root)
         self.git = GitCheckpointManager(self.workspace_root)
         self.telemetry = TelemetryLedger(self.memory.harness_dir)
@@ -106,7 +112,11 @@ class HarnessOrchestrator:
     # ------------------------------------------------------------------
     # Phase 1: Planning
     # ------------------------------------------------------------------
-    async def run_planning_phase(self, goal: str) -> tuple[FeatureListArtifact, int]:
+    async def run_planning_phase(
+        self,
+        goal: str,
+        initial_attachments: list[Attachment] | None = None,
+    ) -> tuple[FeatureListArtifact, int]:
         self.memory.ensure_dirs()
         self.git.ensure_repo()
         self._emit("phase_start", {"phase": "planner", "model": self.planner_llm.model_name})
@@ -118,6 +128,9 @@ class HarnessOrchestrator:
             cfg=self.config,
             logs_dir=self.memory.logs_dir,
             hook_engine=self.hook_engine,
+            approval_gate=self.approval_gate,
+            initial_attachments=initial_attachments,
+            disabled_plugins=self.disabled_plugins,
             on_event=self.on_event,
         )
         self._record_telemetry(session, self.planner_llm.model_name)
@@ -185,6 +198,8 @@ class HarnessOrchestrator:
             cfg=self.config,
             logs_dir=self.memory.logs_dir,
             hook_engine=self.hook_engine,
+            approval_gate=self.approval_gate,
+            disabled_plugins=self.disabled_plugins,
             on_event=self.on_event,
         )
         self._record_telemetry(session, self.initializer_llm.model_name)
@@ -305,6 +320,8 @@ class HarnessOrchestrator:
             logs_dir=self.memory.logs_dir,
             screenshots_dir=self.screenshots_dir,
             hook_engine=self.hook_engine,
+            approval_gate=self.approval_gate,
+            disabled_plugins=self.disabled_plugins,
             on_event=self.on_event,
         )
         sprint_tokens += gen_session.total_input_tokens + gen_session.total_output_tokens
@@ -506,10 +523,16 @@ class HarnessOrchestrator:
     # ------------------------------------------------------------------
     # Full End-to-End Autonomous Execution
     # ------------------------------------------------------------------
-    async def run_full_pipeline(self, goal: str) -> PipelineReport:
+    async def run_full_pipeline(
+        self,
+        goal: str,
+        initial_attachments: list[Attachment] | None = None,
+    ) -> PipelineReport:
         total_tokens = 0
         if not self.memory.is_initialized():
-            _, plan_tokens = await self.run_planning_phase(goal)
+            _, plan_tokens = await self.run_planning_phase(
+                goal, initial_attachments=initial_attachments
+            )
             total_tokens += plan_tokens
             init_tokens = await self.run_initialization_phase()
             total_tokens += init_tokens

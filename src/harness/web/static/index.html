@@ -65,6 +65,7 @@
         </button>
       </div>
     </aside>
+    <div class="col-resizer" id="resizer-left" role="separator" aria-orientation="vertical" title="Kéo để chỉnh độ rộng thanh bên"></div>
 
     <!-- ==================== MAIN ROUNDED CANVAS ==================== -->
     <main class="main-stage">
@@ -117,22 +118,32 @@
             <div class="popover hidden" id="autocomplete-popover" role="listbox" aria-label="Gợi ý lệnh hoặc tệp"></div>
 
             <form class="composer" id="composer-form">
+              <div class="attachment-rail hidden" id="attachment-rail"></div>
               <textarea
                 id="composer-input"
                 rows="2"
-                placeholder="Mô tả mục tiêu dự án... gõ / cho lệnh nhanh, @ để gắn tệp hoặc feature"
-                aria-label="Mô tả mục tiêu dự án"
+                placeholder="Hỏi Caltra, dán ảnh, hoặc mô tả mục tiêu... (/ lệnh, @ tệp &amp; feature)"
+                aria-label="Mô tả mục tiêu hoặc tin nhắn"
               ></textarea>
 
               <div class="composer-bottom">
                 <div class="composer-left-controls">
                   <div class="mode-pills" role="radiogroup" aria-label="Chế độ thực thi">
-                    <button type="button" class="mode-pill active" data-mode="run">Full</button>
+                    <button type="button" class="mode-pill active" data-mode="chat">Chat</button>
+                    <button type="button" class="mode-pill" data-mode="run">Full</button>
                     <button type="button" class="mode-pill" data-mode="plan">Kế hoạch</button>
                     <button type="button" class="mode-pill" data-mode="step">1 Sprint</button>
                     <button type="button" class="mode-pill" data-mode="evaluate">QA</button>
                     <button type="button" class="mode-pill" data-mode="demo">Demo</button>
                   </div>
+                  <label class="inline-opt" title="Chế độ xin phép trước khi chạy công cụ ghi/lệnh">
+                    <span>Quyền</span>
+                    <select id="opt-permission" aria-label="Chế độ phê duyệt công cụ">
+                      <option value="ask_dangerous">Hỏi</option>
+                      <option value="auto">Tự động</option>
+                      <option value="ask_all">Chặt</option>
+                    </select>
+                  </label>
                   <label class="inline-opt" title="Số nhánh Git Worktree chạy song song">
                     <span>Worktree</span>
                     <select id="opt-parallel" aria-label="Số worktree song song">
@@ -151,10 +162,20 @@
                 </div>
 
                 <div class="composer-right-controls">
+                  <input
+                    type="file"
+                    id="composer-file-input"
+                    class="hidden"
+                    multiple
+                    accept="image/*,.txt,.md,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.css,.html,.sql,.toml,.csv,.log"
+                  />
+                  <button type="button" class="attach-circle" id="btn-attach-file" title="Đính kèm ảnh hoặc tệp mã nguồn" aria-label="Đính kèm tệp">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  </button>
                   <button type="button" class="stop-circle hidden" id="btn-stop-run" title="Dừng phiên chạy" aria-label="Dừng phiên chạy">
                     <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect width="12" height="12" rx="2"/></svg>
                   </button>
-                  <button type="submit" class="send-circle" id="btn-send-run" title="Chạy tác vụ (Enter)" aria-label="Chạy tác vụ">
+                  <button type="submit" class="send-circle" id="btn-send-run" title="Gửi / Chạy tác vụ (Enter)" aria-label="Gửi hoặc chạy tác vụ">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                   </button>
                 </div>
@@ -162,10 +183,10 @@
             </form>
 
             <div class="hero-quick-row">
+              <button type="button" class="quick-chip" data-preset="chat">Hỏi đáp codebase</button>
               <button type="button" class="quick-chip" data-preset="demo">Chạy Demo 4-Role</button>
               <button type="button" class="quick-chip" data-preset="api">REST API FastAPI</button>
               <button type="button" class="quick-chip" data-preset="web">Web Dashboard</button>
-              <button type="button" class="quick-chip" data-preset="settings">Cài đặt Model &amp; Key</button>
             </div>
             <div class="composer-caption">
               <span><code>/</code> lệnh</span>
@@ -176,15 +197,22 @@
         </div>
       </section>
 
-      <!-- VIEW 2: SKILLS & RULES HUB -->
+      <!-- VIEW 2: PLUGINS, SKILLS & RULES HUB -->
       <section class="view-panel" id="view-skills">
         <div class="hub-page">
           <div class="hub-header">
             <div>
-              <h2>Skills &amp; Quy tắc dự án</h2>
-              <p>Duyệt các skill đã cài và quản lý quy tắc <code>.harness/rules/*.md</code> cho workspace hiện tại.</p>
+              <h2>Plugins, Skills &amp; Quy tắc dự án</h2>
+              <p>Quản lý Plugins động, duyệt Skills đã cài và chỉnh sửa <code>.harness/rules/*.md</code> cho workspace.</p>
             </div>
-            <button class="btn-primary" id="btn-new-rule">+ Tạo quy tắc</button>
+            <div class="hub-actions">
+              <button class="btn-subtle" id="btn-new-plugin">+ Tạo Plugin</button>
+              <button class="btn-primary" id="btn-new-rule">+ Tạo quy tắc</button>
+            </div>
+          </div>
+          <div class="hub-section">
+            <div class="section-head"><span>Plugins động (Bật/Tắt &amp; Creator Mode)</span></div>
+            <div class="plugins-grid" id="plugins-grid"></div>
           </div>
           <div class="hub-section">
             <div class="section-head"><span>Quy tắc đang áp dụng</span></div>
@@ -221,12 +249,15 @@
       </section>
     </main>
 
+    <div class="col-resizer" id="resizer-right" role="separator" aria-orientation="vertical" title="Kéo để chỉnh độ rộng bảng kiểm tra"></div>
     <!-- ==================== RIGHT INSPECTOR ==================== -->
     <aside class="inspector" id="inspector" aria-label="Bảng kiểm tra môi trường và tiến độ">
       <div class="inspector-tabs" role="tablist">
         <button class="itab active" data-itab="features" role="tab" aria-selected="true">Tính năng</button>
-        <button class="itab" data-itab="env" role="tab" aria-selected="false">Môi trường</button>
+        <button class="itab" data-itab="diff" role="tab" aria-selected="false">Diff</button>
+        <button class="itab" data-itab="terminal" role="tab" aria-selected="false">Terminal</button>
         <button class="itab" data-itab="files" role="tab" aria-selected="false">Tệp</button>
+        <button class="itab" data-itab="env" role="tab" aria-selected="false">Môi trường</button>
         <button class="itab" data-itab="telemetry" role="tab" aria-selected="false">Chi phí</button>
       </div>
 
@@ -234,6 +265,30 @@
         <div class="ipane active" id="ipane-features">
           <div class="progress-summary" id="feature-progress-summary"></div>
           <div class="feature-list" id="feature-list"></div>
+        </div>
+        <div class="ipane" id="ipane-diff">
+          <div class="diff-toolbar">
+            <span class="mono-sm" id="diff-summary">Chưa có thay đổi</span>
+            <button class="text-action" id="btn-refresh-diff" type="button">Làm mới</button>
+          </div>
+          <div id="diff-files-list"></div>
+        </div>
+        <div class="ipane" id="ipane-terminal">
+          <div class="term-shell">
+            <div class="term-head">
+              <span class="mono-sm" id="term-cwd">-</span>
+              <div class="term-quick">
+                <button type="button" class="text-action" data-term-cmd="git status --short">git status</button>
+                <button type="button" class="text-action" data-term-cmd="pytest -q">pytest</button>
+              </div>
+            </div>
+            <div class="term-output" id="term-output"></div>
+            <form class="term-form" id="term-form">
+              <span class="term-prompt">$</span>
+              <input type="text" id="term-input" placeholder="Chạy lệnh trong workspace (↑/↓ lịch sử)..." autocomplete="off" />
+              <button type="submit" class="btn-subtle">Chạy</button>
+            </form>
+          </div>
         </div>
         <div class="ipane" id="ipane-env">
           <div class="env-card">
@@ -381,6 +436,31 @@
         <div class="modal-foot">
           <button type="button" class="btn-subtle" data-close-modal="modal-rule">Huỷ</button>
           <button type="submit" class="btn-primary">Lưu quy tắc</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CREATE CUSTOM PLUGIN ==================== -->
+  <div class="modal-backdrop hidden" id="modal-plugin" role="dialog" aria-modal="true" aria-labelledby="mp-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="mp-title">Tạo Plugin tùy chỉnh</h3>
+        <button class="icon-btn" data-close-modal="modal-plugin" aria-label="Đóng">✕</button>
+      </div>
+      <form id="form-plugin" class="modal-body">
+        <label class="field"><span>Plugin ID (chữ thường, gạch ngang)</span><input type="text" id="plugin-id" placeholder="lint-checker" pattern="[a-z0-9][a-z0-9_-]{1,40}" required /></label>
+        <label class="field"><span>Tên hiển thị</span><input type="text" id="plugin-name" placeholder="Ruff &amp; Mypy Lint Checker" required /></label>
+        <label class="field"><span>Mô tả ngắn</span><input type="text" id="plugin-desc" placeholder="Tự động kiểm tra style và type trước khi hoàn thành" required /></label>
+        <label class="field"><span>Hướng dẫn nạp vào System Prompt</span><textarea id="plugin-prompt" rows="3" placeholder="Luôn chạy plugin tool kiểm tra kiểu trước khi trả lời..."></textarea></label>
+        <div class="key-grid">
+          <label class="field"><span>Tên tool tùy chọn</span><input type="text" id="plugin-tool-name" placeholder="plugin_ruff_check" /></label>
+          <label class="field"><span>Lệnh shell thực thi</span><input type="text" id="plugin-tool-cmd" placeholder="ruff check ." /></label>
+        </div>
+        <p class="form-error hidden" id="plugin-form-error"></p>
+        <div class="modal-foot">
+          <button type="button" class="btn-subtle" data-close-modal="modal-plugin">Huỷ</button>
+          <button type="submit" class="btn-primary">Lưu Plugin</button>
         </div>
       </form>
     </div>

@@ -127,7 +127,30 @@ class GeminiProvider(LLMProvider):
         contents: list[dict[str, Any]] = []
         for msg in messages:
             if msg.role == "user":
-                contents.append({"role": "user", "parts": [{"text": msg.content}]})
+                if not msg.attachments:
+                    contents.append({"role": "user", "parts": [{"text": msg.content}]})
+                else:
+                    user_parts: list[dict[str, Any]] = []
+                    extra_texts: list[str] = []
+                    for att in msg.attachments:
+                        if att.media_type.startswith("image/") and att.data_base64:
+                            user_parts.append(
+                                {
+                                    "inlineData": {
+                                        "mimeType": att.media_type,
+                                        "data": att.data_base64,
+                                    }
+                                }
+                            )
+                        elif att.text_content is not None:
+                            extra_texts.append(f"[Attached File: {att.name}]\n{att.text_content}")
+                    text_body = msg.content
+                    if extra_texts:
+                        joined = "\n\n".join(extra_texts)
+                        text_body = f"{text_body}\n\n{joined}".strip() if text_body else joined
+                    if text_body:
+                        user_parts.insert(0, {"text": text_body})
+                    contents.append({"role": "user", "parts": user_parts or [{"text": "..."}]})
             elif msg.role == "assistant":
                 parts: list[dict[str, Any]] = []
                 if msg.content:

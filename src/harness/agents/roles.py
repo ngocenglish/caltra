@@ -21,12 +21,15 @@ from harness.agents.prompts import (
     PLANNER_SYSTEM_PROMPT,
 )
 from harness.config import HarnessConfig
+from harness.core.approvals import ApprovalGate
 from harness.core.hooks import HookEngine
 from harness.core.loop import AgentLoop, EventCallback, SessionResult
 from harness.llm.base import LLMProvider
 from harness.mcp.client import MCPManager
 from harness.memory.project_rules import load_project_rules
+from harness.plugins.manager import PluginManager
 from harness.schemas import (
+    Attachment,
     EvaluationVerdict,
     FeatureItem,
     GeneratorSubmission,
@@ -86,10 +89,17 @@ def _inline_json_schema_defs(schema: dict[str, Any]) -> dict[str, Any]:
     return resolved
 
 
-def _with_project_rules(base_prompt: str, workspace_root: Path, cfg: HarnessConfig) -> str:
-    if not cfg.harness.load_project_rules_md:
-        return base_prompt
-    return base_prompt + load_project_rules(workspace_root)
+def _with_project_rules(
+    base_prompt: str,
+    workspace_root: Path,
+    cfg: HarnessConfig,
+    disabled_plugins: set[str] | None = None,
+) -> str:
+    out = base_prompt
+    if cfg.harness.load_project_rules_md:
+        out += load_project_rules(workspace_root)
+    out += PluginManager(workspace_root, disabled_ids=disabled_plugins).collect_prompt_addons()
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -105,10 +115,14 @@ async def run_planner_session(
     cfg: HarnessConfig,
     logs_dir: Path,
     hook_engine: HookEngine | None = None,
+    approval_gate: ApprovalGate | None = None,
+    initial_attachments: list[Attachment] | None = None,
+    disabled_plugins: set[str] | None = None,
     on_event: EventCallback | None = None,
 ) -> tuple[PlannerOutput, SessionResult]:
     registry = ToolRegistry(max_output_chars=cfg.loop.tool_output_max_chars)
     register_filesystem_tools(registry, workspace_root, read_only=True)
+    PluginManager(workspace_root, disabled_ids=disabled_plugins).mount_tools(registry, cfg.sandbox)
     register_subagent_tool(
         registry,
         workspace_root=workspace_root,
@@ -131,6 +145,7 @@ async def run_planner_session(
         loop_cfg=cfg.loop,
         logs_dir=logs_dir,
         hook_engine=hook_engine,
+        approval_gate=approval_gate,
         on_event=on_event,
     )
 
@@ -143,8 +158,9 @@ async def run_planner_session(
     )
 
     result = await loop.run(
-        system_prompt=_with_project_rules(PLANNER_SYSTEM_PROMPT, workspace_root, cfg),
+        system_prompt=_with_project_rules(PLANNER_SYSTEM_PROMPT, workspace_root, cfg, disabled_plugins),
         initial_user_prompt=prompt,
+        initial_attachments=initial_attachments,
         session_tag="plan",
         temperature=cfg.roles.planner.temperature,
         max_tokens=cfg.roles.planner.max_tokens,
@@ -173,6 +189,8 @@ async def run_initializer_session(
     cfg: HarnessConfig,
     logs_dir: Path,
     hook_engine: HookEngine | None = None,
+    approval_gate: ApprovalGate | None = None,
+    disabled_plugins: set[str] | None = None,
     on_event: EventCallback | None = None,
 ) -> tuple[InitializerSubmission, SessionResult]:
     registry = ToolRegistry(max_output_chars=cfg.loop.tool_output_max_chars)
@@ -198,6 +216,7 @@ async def run_initializer_session(
         loop_cfg=cfg.loop,
         logs_dir=logs_dir,
         hook_engine=hook_engine,
+        approval_gate=approval_gate,
         on_event=on_event,
     )
 
@@ -212,7 +231,7 @@ async def run_initializer_session(
     )
 
     result = await loop.run(
-        system_prompt=_with_project_rules(INITIALIZER_SYSTEM_PROMPT, workspace_root, cfg),
+        system_prompt=_with_project_rules(INITIALIZER_SYSTEM_PROMPT, workspace_root, cfg, disabled_plugins),
         initial_user_prompt=prompt,
         session_tag="init",
         temperature=cfg.roles.initializer.temperature,
@@ -387,6 +406,8 @@ async def run_generator_session(
     logs_dir: Path,
     screenshots_dir: Path,
     hook_engine: HookEngine | None = None,
+    approval_gate: ApprovalGate | None = None,
+    disabled_plugins: set[str] | None = None,
     on_event: EventCallback | None = None,
 ) -> tuple[GeneratorSubmission, SessionResult]:
     registry = ToolRegistry(max_output_chars=cfg.loop.tool_output_max_chars)
@@ -402,6 +423,7 @@ async def run_generator_session(
         verification_timeout_sec=cfg.harness.verification_timeout_sec,
         dev_server_manager=dev_servers,
     )
+    PluginManager(workspace_root, disabled_ids=disabled_plugins).mount_tools(registry, cfg.sandbox)
     if cfg.harness.enable_browser_qa_tools:
         register_browser_qa_tools(registry, screenshots_dir)
     register_subagent_tool(
@@ -431,6 +453,7 @@ async def run_generator_session(
             loop_cfg=cfg.loop,
             logs_dir=logs_dir,
             hook_engine=hook_engine,
+            approval_gate=approval_gate,
             on_event=on_event,
         )
 
@@ -459,7 +482,7 @@ async def run_generator_session(
         )
 
         result = await loop.run(
-            system_prompt=_with_project_rules(GENERATOR_SYSTEM_PROMPT, workspace_root, cfg),
+            system_prompt=_with_project_rules(GENERATOR_SYSTEM_PROMPT, workspace_root, cfg, disabled_plugins),
             initial_user_prompt=prompt,
             session_tag=f"{feature.id.lower()}_try{feature.attempts + 1}",
             temperature=cfg.roles.generator.temperature,

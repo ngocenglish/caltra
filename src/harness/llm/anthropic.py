@@ -142,7 +142,34 @@ class AnthropicProvider(LLMProvider):
         converted: list[dict[str, Any]] = []
         for msg in messages:
             if msg.role == "user":
-                converted.append({"role": "user", "content": msg.content})
+                if not msg.attachments:
+                    converted.append({"role": "user", "content": msg.content})
+                else:
+                    user_blocks: list[dict[str, Any]] = []
+                    extra_texts: list[str] = []
+                    for att in msg.attachments:
+                        if att.media_type.startswith("image/") and att.data_base64:
+                            user_blocks.append(
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": att.media_type,
+                                        "data": att.data_base64,
+                                    },
+                                }
+                            )
+                        elif att.text_content is not None:
+                            extra_texts.append(f"[Attached File: {att.name}]\n{att.text_content}")
+                    text_body = msg.content
+                    if extra_texts:
+                        joined = "\n\n".join(extra_texts)
+                        text_body = f"{text_body}\n\n{joined}".strip() if text_body else joined
+                    if text_body:
+                        user_blocks.append({"type": "text", "text": text_body})
+                    converted.append(
+                        {"role": "user", "content": user_blocks or [{"type": "text", "text": "..."}]}
+                    )
             elif msg.role == "assistant":
                 blocks: list[dict[str, Any]] = []
                 if preserve_thinking and msg.thinking and msg.thinking_signature:

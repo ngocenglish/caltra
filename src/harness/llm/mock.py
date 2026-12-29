@@ -546,4 +546,39 @@ class ScriptedMockProvider(LLMProvider):
                 usage=TokenUsage(input_tokens=1850, output_tokens=210),
             )
 
+        # ------------------------------------------------------------------
+        # INTERACTIVE CHAT AGENT
+        # ------------------------------------------------------------------
+        if "ROLE: INTERACTIVE CHAT AGENT" in system_prompt:
+            last_msg = messages[-1] if messages else None
+            if last_msg and last_msg.role == "user":
+                if "ask" in last_msg.content.lower() and "clarify" in last_msg.content.lower():
+                    return LLMResponse(
+                        content="Let me clarify one detail first.",
+                        tool_calls=[
+                            ToolCall(
+                                id="chat_ask_1",
+                                name="ask_user",
+                                arguments={
+                                    "question": "Bạn muốn lưu dữ liệu ở định dạng JSON hay SQLite?",
+                                    "options": ["SQLite", "JSON"],
+                                },
+                            )
+                        ],
+                        usage=TokenUsage(input_tokens=300, output_tokens=80),
+                    )
+                return LLMResponse(
+                    content="Inspecting the workspace before replying.",
+                    tool_calls=[
+                        ToolCall(id="chat_list_1", name="list_dir", arguments={"path": "."})
+                    ],
+                    usage=TokenUsage(input_tokens=320, output_tokens=60),
+                )
+            att_count = sum(len(m.attachments) for m in messages if m.role == "user")
+            att_note = f" (đã nhận {att_count} tệp đính kèm)" if att_count else ""
+            return LLMResponse(
+                content=f"Đã kiểm tra workspace{att_note}. Mọi thứ sẵn sàng — bạn muốn tôi chỉnh sửa phần nào tiếp theo?",
+                usage=TokenUsage(input_tokens=450, output_tokens=90),
+            )
+
         return LLMResponse(content="Mock fallback response.")

@@ -56,6 +56,8 @@ class WorkspaceEntry(BaseModel):
 class StudioPersistedState(BaseModel):
     active_workspace_id: str | None = None
     workspaces: list[WorkspaceEntry] = Field(default_factory=list)
+    disabled_plugins: list[str] = Field(default_factory=list)
+    permission_mode: str = "ask_dangerous"
 
 
 class StudioRegistry:
@@ -178,6 +180,22 @@ class StudioRegistry:
                 self.state.workspaces[0].id if self.state.workspaces else None
             )
         self._save_state()
+
+    def set_plugin_enabled(self, plugin_id: str, enabled: bool) -> None:
+        disabled = set(self.state.disabled_plugins)
+        if enabled:
+            disabled.discard(plugin_id)
+        else:
+            disabled.add(plugin_id)
+        self.state.disabled_plugins = sorted(disabled)
+        self._save_state()
+
+    def set_permission_mode(self, mode: str) -> str:
+        if mode not in ("auto", "ask_dangerous", "ask_all"):
+            raise ValueError(f"Unsupported permission_mode: {mode}")
+        self.state.permission_mode = mode
+        self._save_state()
+        return mode
 
     # ------------------------------------------------------------------
     # Hot-Reloadable Settings & Masked API Key Management

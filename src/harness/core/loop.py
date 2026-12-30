@@ -231,7 +231,9 @@ class AgentLoop:
                         continue
 
                 # 1b. Human-in-the-Loop Approval Gate
-                if self.approval_gate is not None and self.approval_gate.needs_approval(call.name):
+                if self.approval_gate is not None and self.approval_gate.needs_approval(
+                    call.name, call.arguments
+                ):
                     approved, note = await self.approval_gate.request_approval(
                         self.role_name, call.name, call.arguments
                     )

@@ -20,6 +20,7 @@ from harness.core.hooks import HookEngine
 from harness.core.loop import AgentLoop, EventCallback, SessionResult
 from harness.llm.base import LLMProvider
 from harness.mcp.client import MCPManager
+from harness.memory.auto_memory import AutoMemoryStore
 from harness.memory.git_ops import GitCheckpointManager
 from harness.memory.project_rules import load_project_rules
 from harness.memory.store import OutOfContextMemory
@@ -58,6 +59,7 @@ async def run_interactive_chat_turn(
     hook_engine: HookEngine | None = None,
     approval_gate: ApprovalGate | None = None,
     disabled_plugins: set[str] | None = None,
+    global_memory_dir: Path | None = None,
     on_event: EventCallback | None = None,
 ) -> tuple[list[ChatMessage], SessionResult]:
     """Execute one interactive user turn while preserving multi-turn conversation history."""
@@ -65,6 +67,7 @@ async def run_interactive_chat_turn(
     dev_servers = DevServerManager(workspace_root, cfg.sandbox, logs_dir)
     mcp_manager = MCPManager(cfg.mcp_servers)
     plugin_mgr = PluginManager(workspace_root, disabled_ids=disabled_plugins)
+    auto_mem = AutoMemoryStore(workspace_root, global_memory_dir)
 
     memory = OutOfContextMemory(workspace_root)
     verify_cmd = "pytest"
@@ -100,6 +103,66 @@ async def run_interactive_chat_turn(
     )
     plugin_mgr.mount_tools(registry, cfg.sandbox)
 
+    async def _remember_fact(args: dict[str, Any]) -> str:
+        content = str(args["content"])
+        category = str(args.get("category") or "convention")
+        scope_raw = str(args.get("scope") or "workspace")
+        scope = "global" if scope_raw == "global" else "workspace"
+        entry = auto_mem.add_memory(content, category=category, scope=scope, source="agent")
+        return f"Saved memory ({entry.id}, scope={entry.scope}, category={entry.category}): {entry.content}"
+
+    async def _list_memories(args: dict[str, Any]) -> str:
+        scope = str(args.get("scope") or "all")
+        items = auto_mem.list_memories(scope=scope)
+        if not items:
+            return "(no saved memories)"
+        return "\n".join(
+            f"- [{m.id}] ({m.scope}/{m.category}) {m.content}" for m in items
+        )
+
+    async def _forget_fact(args: dict[str, Any]) -> str:
+        mid = str(args["memory_id"])
+        ok = auto_mem.delete_memory(mid)
+        return f"Deleted memory '{mid}'." if ok else f"Memory '{mid}' not found."
+
+    registry.register(
+        name="remember_fact",
+        description="Save a durable convention, build/test command, or user preference across future chat threads.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "description": "Concise fact or convention to remember"},
+                "category": {"type": "string", "description": "convention | preference | architecture | command"},
+                "scope": {"type": "string", "enum": ["workspace", "global"]},
+            },
+            "required": ["content"],
+        },
+        handler=_remember_fact,
+    )
+    registry.register(
+        name="list_memories",
+        description="List persisted Auto-Memory facts for this workspace and global profile.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["all", "workspace", "global"]},
+            },
+        },
+        handler=_list_memories,
+    )
+    registry.register(
+        name="forget_fact",
+        description="Delete an obsolete Auto-Memory entry by ID.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "memory_id": {"type": "string", "description": "8-char ID of memory to remove"},
+            },
+            "required": ["memory_id"],
+        },
+        handler=_forget_fact,
+    )
+
     if approval_gate is not None:
 
         async def _ask_user(args: dict[str, Any]) -> str:
@@ -133,6 +196,7 @@ async def run_interactive_chat_turn(
         sys_prompt = INTERACTIVE_CHAT_SYSTEM_PROMPT
         if cfg.harness.load_project_rules_md:
             sys_prompt += load_project_rules(workspace_root)
+        sys_prompt += auto_mem.render_for_prompt()
         sys_prompt += plugin_mgr.collect_prompt_addons()
 
         # Enrich first turn with brief workspace context if history is empty

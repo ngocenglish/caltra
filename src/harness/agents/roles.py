@@ -26,6 +26,7 @@ from harness.core.hooks import HookEngine
 from harness.core.loop import AgentLoop, EventCallback, SessionResult
 from harness.llm.base import LLMProvider
 from harness.mcp.client import MCPManager
+from harness.memory.auto_memory import AutoMemoryStore
 from harness.memory.project_rules import load_project_rules
 from harness.plugins.manager import PluginManager
 from harness.schemas import (
@@ -100,6 +101,7 @@ def _with_project_rules(
     out = base_prompt
     if cfg.harness.load_project_rules_md:
         out += load_project_rules(workspace_root)
+    out += AutoMemoryStore(workspace_root).render_for_prompt()
     out += PluginManager(workspace_root, disabled_ids=disabled_plugins).collect_prompt_addons()
     return out
 

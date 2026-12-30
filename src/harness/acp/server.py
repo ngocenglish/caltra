@@ -61,7 +61,7 @@ class ACPServer:
             if method == "initialize":
                 result: Any = {
                     "protocolVersion": "1.0",
-                    "serverInfo": {"name": "caltra-acp", "version": "0.5.0"},
+                    "serverInfo": {"name": "caltra-acp", "version": "0.6.0"},
                     "capabilities": {
                         "streaming": True,
                         "multiThread": True,

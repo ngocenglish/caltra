@@ -274,11 +274,53 @@ async function loadWorkspaceChat() {
   }
 }
 
+let desktopUpdatePhase = "idle"; // idle | available | downloading | downloaded
+let desktopUpdateVersion = "";
+
 async function checkForUpdates() {
+  const pill = $("#update-pill");
+  if (window.harnessDesktop?.onUpdateStatus && pill) {
+    window.harnessDesktop.onUpdateStatus((info) => {
+      if (!info || !info.status) return;
+      if (info.status === "available" && info.version) {
+        desktopUpdatePhase = "available";
+        desktopUpdateVersion = info.version;
+        pill.href = "#";
+        pill.textContent = `Tải bản mới v${info.version} ↓`;
+        pill.classList.remove("hidden");
+      } else if (info.status === "downloading") {
+        desktopUpdatePhase = "downloading";
+        pill.href = "#";
+        pill.textContent = `Đang tải v${desktopUpdateVersion} (${info.percent || 0}%)...`;
+        pill.classList.remove("hidden");
+      } else if (info.status === "downloaded") {
+        desktopUpdatePhase = "downloaded";
+        const ver = info.version || desktopUpdateVersion;
+        pill.href = "#";
+        pill.textContent = `Cài đặt & khởi động lại v${ver}`;
+        pill.classList.remove("hidden");
+      }
+    });
+    if (!pill.dataset.updaterBound) {
+      pill.dataset.updaterBound = "1";
+      pill.addEventListener("click", (e) => {
+        if (desktopUpdatePhase === "available") {
+          e.preventDefault();
+          desktopUpdatePhase = "downloading";
+          pill.textContent = `Đang tải v${desktopUpdateVersion}...`;
+          window.harnessDesktop.downloadUpdate();
+        } else if (desktopUpdatePhase === "downloading") {
+          e.preventDefault();
+        } else if (desktopUpdatePhase === "downloaded") {
+          e.preventDefault();
+          window.harnessDesktop.installUpdate();
+        }
+      });
+    }
+  }
   try {
     const res = await api("/api/updates/check");
-    const pill = $("#update-pill");
-    if (pill && res.update_available && res.release_url) {
+    if (pill && res.update_available && res.release_url && desktopUpdatePhase === "idle") {
       pill.href = res.release_url;
       pill.textContent = `Có bản mới v${res.latest_version} →`;
       pill.classList.remove("hidden");
@@ -433,13 +475,40 @@ function renderDiff(diff) {
 function ansiToHtml(raw) {
   let s = esc(raw);
   s = s.replace(/\x1b\[1m/g, '<span class="ansi-bold">');
-  s = s.replace(/\x1b\[31m/g, '<span class="ansi-red">');
-  s = s.replace(/\x1b\[32m/g, '<span class="ansi-green">');
-  s = s.replace(/\x1b\[33m/g, '<span class="ansi-yellow">');
-  s = s.replace(/\x1b\[34m/g, '<span class="ansi-blue">');
-  s = s.replace(/\x1b\[0m/g, "</span>");
-  s = s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+  s = s.replace(/\x1b\[(31|91)m/g, '<span class="ansi-red">');
+  s = s.replace(/\x1b\[(32|92)m/g, '<span class="ansi-green">');
+  s = s.replace(/\x1b\[(33|93)m/g, '<span class="ansi-yellow">');
+  s = s.replace(/\x1b\[(34|36|94|96)m/g, '<span class="ansi-blue">');
+  s = s.replace(/\x1b\[0?m/g, "</span>");
+  s = s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
   return s;
+}
+
+function appendTerminalChunk(out, chunk) {
+  let text = String(chunk || "");
+  if (text.includes("\x1b[2J") || text.includes("\x1b[H\x1b[J")) {
+    out.innerHTML = "";
+    text = text.replace(/\x1b\[(?:2J|H\x1b\[J)/g, "");
+  }
+  const parts = text.split("\n");
+  for (let i = 0; i < parts.length; i++) {
+    let seg = parts[i];
+    if (seg.includes("\r")) {
+      const sub = seg.split("\r");
+      seg = sub[sub.length - 1];
+      const prev = out.lastElementChild;
+      if (prev && prev.classList.contains("term-entry-out")) {
+        prev.innerHTML = ansiToHtml(seg);
+        continue;
+      }
+    }
+    if (!seg && i === parts.length - 1) continue;
+    const lineEl = document.createElement("div");
+    lineEl.className = "term-entry-out";
+    lineEl.innerHTML = ansiToHtml(seg);
+    out.appendChild(lineEl);
+  }
+  out.scrollTop = out.scrollHeight;
 }
 
 function connectTerminalWs() {
@@ -461,19 +530,22 @@ function connectTerminalWs() {
     ws.onopen = () => {
       dot?.classList.remove("warn", "offline");
       dot?.classList.add("online");
+      const out = $("#term-output");
+      const cols = out ? Math.max(40, Math.floor(out.clientWidth / 7.5)) : 100;
+      const rows = out ? Math.max(12, Math.floor(out.clientHeight / 18)) : 28;
+      ws.send(JSON.stringify({ type: "resize", cols, rows }));
     };
     ws.onmessage = (evt) => {
       const msg = JSON.parse(evt.data);
       const out = $("#term-output");
       if (!out) return;
       if (msg.type === "ready") {
-        if ($("#term-cwd") && msg.cwd) $("#term-cwd").textContent = msg.cwd;
+        if ($("#term-cwd") && msg.cwd) {
+          const modeTag = msg.mode === "pty" ? "PTY" : "Pipe";
+          $("#term-cwd").textContent = `${msg.cwd} (${modeTag})`;
+        }
       } else if (msg.type === "output") {
-        const lineEl = document.createElement("div");
-        lineEl.className = "term-entry-out";
-        lineEl.innerHTML = ansiToHtml(msg.data || "");
-        out.appendChild(lineEl);
-        out.scrollTop = out.scrollHeight;
+        appendTerminalChunk(out, msg.data || "");
       }
     };
     ws.onclose = () => {
@@ -663,6 +735,11 @@ function handleIncomingEvent(envelope) {
     if (data.mode === "chat") loadThreads($("#thread-search")?.value || "");
   } else if (event === "thinking_delta") {
     return;
+  } else if (event === "memory_saved") {
+    const cnt = (data.entries || []).length;
+    if (cnt) toast(`Đã ghi nhớ ${cnt} quy ước mới cho phiên sau.`);
+    refreshSnapshot();
+    return;
   } else if (event === "phase_complete" || event === "sprint_passed" || event === "sprint_rejected" || event === "tool_call") {
     if (event === "tool_call") {
       if ($("#ipane-diff")?.classList.contains("active")) refreshDiff();
@@ -773,7 +850,7 @@ function appendEventNode(envelope) {
       .join("");
     const docs = (data.attachments || [])
       .filter((a) => !a.media_type?.startsWith("image/"))
-      .map((a) => `<span class="badge neutral">${esc(a.name)}</span>`)
+      .map((a) => `<span class="badge neutral">${a.media_type === "application/pdf" ? "📑 " : "📎 "}${esc(a.name)}</span>`)
       .join(" ");
     const rewindBtn = data.turn_index
       ? `<button type="button" class="rewind-btn" data-rewind-turn="${esc(data.turn_index)}" title="Hoàn tác hội thoại và tệp về trước lượt #${esc(data.turn_index)}">↺ Hoàn tác lượt #${esc(data.turn_index)}</button>`
@@ -922,6 +999,30 @@ function renderInspector() {
     : "Chưa có HARNESS.md hoặc .harness/rules/*.md.";
   $("#env-verify-cmd").textContent = s.verification_command || "(chưa thiết lập)";
   $("#env-git-log").textContent = s.git_log || "(chưa có commit)";
+  const lspEl = $("#env-lsp-status");
+  if (lspEl && s.lsp_servers) {
+    lspEl.innerHTML = Object.entries(s.lsp_servers)
+      .map(([lang, bin]) => `<span class="badge ${bin ? "passing" : "neutral"}">${esc(lang)}: ${bin ? "sẵn sàng" : "chưa cài"}</span>`)
+      .join(" ");
+  }
+  const memListEl = $("#env-memory-list");
+  if (memListEl) {
+    const mems = s.memories || [];
+    memListEl.innerHTML = mems.length
+      ? mems
+          .map(
+            (m) => `
+          <div class="mem-item">
+            <div class="mem-item-text">
+              <span class="badge neutral">${esc(m.scope)} · ${esc(m.category)}</span>
+              <div>${esc(m.content)}</div>
+            </div>
+            <button type="button" class="text-action" data-del-memory="${esc(m.id)}" title="Xoá ghi nhớ">✕</button>
+          </div>`
+          )
+          .join("")
+      : `<div class="empty-note">Chưa có ghi nhớ dài hạn nào.</div>`;
+  }
   $("#env-contract-json").textContent = s.sprint_contract
     ? JSON.stringify(s.sprint_contract, null, 2)
     : "(chưa ký hợp đồng)";
@@ -1027,6 +1128,15 @@ function openSettingsModal() {
   }
   $("#url-ollama").value = s.ollama_base_url || "http://localhost:11434/v1";
   $("#url-openai").value = s.openai_base_url || "https://api.openai.com/v1";
+  const secBadge = $("#secret-backend-badge");
+  if (secBadge) {
+    const labels = {
+      "electron-keychain": "Mã hóa OS Keychain",
+      "windows-dpapi": "Mã hóa Windows DPAPI",
+      plaintext: "Lưu cục bộ (.harness)",
+    };
+    secBadge.textContent = labels[s.secret_storage_backend] || "Mã hóa cục bộ";
+  }
   $("#openai-test-status")?.classList.add("hidden");
   $("#discovered-models")?.classList.add("hidden");
 
@@ -1177,10 +1287,12 @@ function renderAttachments() {
   rail.classList.remove("hidden");
   rail.innerHTML = state.attachments
     .map((att, idx) => {
-      const thumb =
-        att.media_type.startsWith("image/") && att.data_base64
-          ? `<img class="attach-thumb" src="data:${esc(att.media_type)};base64,${att.data_base64}" alt="" />`
-          : `<span>📄</span>`;
+      let thumb = "<span>📄</span>";
+      if (att.media_type.startsWith("image/") && att.data_base64) {
+        thumb = `<img class="attach-thumb" src="data:${esc(att.media_type)};base64,${att.data_base64}" alt="" />`;
+      } else if (att.media_type === "application/pdf") {
+        thumb = "<span>📑</span>";
+      }
       return `<div class="attach-chip">${thumb}<span class="attach-name">${esc(att.name)}</span><button type="button" class="attach-remove" data-rm-att="${idx}" aria-label="Gỡ tệp">✕</button></div>`;
     })
     .join("");
@@ -1188,6 +1300,11 @@ function renderAttachments() {
 
 async function addAttachmentFiles(fileList) {
   for (const file of Array.from(fileList || [])) {
+    if (state.attachments.length >= 6) {
+      toast("Tối đa 6 tệp đính kèm mỗi lượt.");
+      break;
+    }
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
     if (file.type && file.type.startsWith("image/")) {
       if (file.size > 6 * 1024 * 1024) {
         toast(`Ảnh ${file.name} vượt quá 6MB.`);
@@ -1202,6 +1319,23 @@ async function addAttachmentFiles(fileList) {
       state.attachments.push({
         name: file.name || "pasted-image.png",
         media_type: file.type || "image/png",
+        data_base64: b64,
+        text_content: "",
+      });
+    } else if (isPdf) {
+      if (file.size > 10 * 1024 * 1024) {
+        toast(`PDF ${file.name} vượt quá 10MB.`);
+        continue;
+      }
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.readAsDataURL(file);
+      });
+      const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : "";
+      state.attachments.push({
+        name: file.name || "document.pdf",
+        media_type: "application/pdf",
         data_base64: b64,
         text_content: "",
       });
@@ -1417,6 +1551,11 @@ function bindEvents() {
 
   // Diff & Terminal controls
   $("#btn-refresh-diff")?.addEventListener("click", refreshDiff);
+  $("#btn-term-interrupt")?.addEventListener("click", () => {
+    if (state.termWs && state.termWs.readyState === WebSocket.OPEN) {
+      state.termWs.send(JSON.stringify({ type: "interrupt" }));
+    }
+  });
   $("#btn-term-reset")?.addEventListener("click", () => {
     $("#term-output").innerHTML = "";
     if (state.termWs && state.termWs.readyState === WebSocket.OPEN) {
@@ -1433,6 +1572,13 @@ function bindEvents() {
     await execTerminal(cmd);
   });
   $("#term-input")?.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !window.getSelection()?.toString()) {
+      if (state.termWs && state.termWs.readyState === WebSocket.OPEN) {
+        e.preventDefault();
+        state.termWs.send(JSON.stringify({ type: "interrupt" }));
+        return;
+      }
+    }
     if (!state.termHistory.length) return;
     if (e.key === "ArrowUp") {
       e.preventDefault();
@@ -1827,7 +1973,31 @@ function bindEvents() {
     renderSkills();
   });
 
-  // Rules Creator Mode
+  // Rules & Auto-Memory Creator Mode
+  $("#form-add-memory")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.activeWorkspaceId) return;
+    const inp = $("#memory-content-input");
+    const content = inp.value.trim();
+    if (!content) return;
+    const scope = $("#memory-scope-select")?.value || "workspace";
+    await api(`/api/workspaces/${state.activeWorkspaceId}/memories`, {
+      method: "POST",
+      body: JSON.stringify({ content, category: "convention", scope }),
+    });
+    inp.value = "";
+    await refreshSnapshot();
+    toast("Đã lưu ghi nhớ dài hạn.");
+  });
+  $("#env-memory-list")?.addEventListener("click", async (e) => {
+    const del = e.target.closest("[data-del-memory]");
+    if (!del || !state.activeWorkspaceId) return;
+    await api(`/api/workspaces/${state.activeWorkspaceId}/memories/${encodeURIComponent(del.dataset.delMemory)}`, {
+      method: "DELETE",
+    });
+    await refreshSnapshot();
+    toast("Đã xoá ghi nhớ.");
+  });
   $("#btn-new-rule").addEventListener("click", () => {
     $("#rule-filename").value = "";
     $("#rule-content").value = "";

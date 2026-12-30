@@ -131,7 +131,7 @@
               <textarea
                 id="composer-input"
                 rows="2"
-                placeholder="Hỏi Caltra, dán ảnh, hoặc mô tả mục tiêu... (/ lệnh, @ tệp &amp; feature)"
+                placeholder="Hỏi Caltra, dán ảnh, kéo-thả PDF/tệp... (/ lệnh, @ tệp &amp; feature)"
                 aria-label="Mô tả mục tiêu hoặc tin nhắn"
               ></textarea>
 
@@ -175,9 +175,9 @@
                     id="composer-file-input"
                     class="hidden"
                     multiple
-                    accept="image/*,.txt,.md,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.css,.html,.sql,.toml,.csv,.log"
+                    accept="image/*,.pdf,application/pdf,.txt,.md,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.css,.html,.sql,.toml,.csv,.log"
                   />
-                  <button type="button" class="attach-circle" id="btn-attach-file" title="Đính kèm ảnh hoặc tệp mã nguồn" aria-label="Đính kèm tệp">
+                  <button type="button" class="attach-circle" id="btn-attach-file" title="Đính kèm ảnh, PDF hoặc tệp mã nguồn" aria-label="Đính kèm tệp">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                   </button>
                   <button type="button" class="stop-circle hidden" id="btn-stop-run" title="Dừng phiên chạy" aria-label="Dừng phiên chạy">
@@ -288,6 +288,7 @@
               <div class="term-quick">
                 <button type="button" class="text-action" data-term-cmd="git status --short">git status</button>
                 <button type="button" class="text-action" data-term-cmd="pytest -q">pytest</button>
+                <button type="button" class="text-action" id="btn-term-interrupt" title="Gửi tín hiệu ngắt Ctrl+C">^C</button>
                 <button type="button" class="text-action" id="btn-term-reset" title="Khởi động lại shell">Reset</button>
               </div>
             </div>
@@ -312,6 +313,22 @@
           <div class="env-card">
             <h3>Lịch sử Git Checkpoints</h3>
             <pre class="code-box" id="env-git-log">(chưa có commit)</pre>
+          </div>
+          <div class="env-card">
+            <h3>Language Servers (LSP)</h3>
+            <div class="env-meta" id="env-lsp-status">Chưa kiểm tra</div>
+          </div>
+          <div class="env-card">
+            <h3>Bộ nhớ dài hạn (Auto-Memory)</h3>
+            <div id="env-memory-list" class="mem-list"></div>
+            <form id="form-add-memory" class="mem-add-form">
+              <input type="text" id="memory-content-input" placeholder="Ghi nhớ quy ước hoặc lệnh cho các phiên sau..." required />
+              <select id="memory-scope-select" aria-label="Phạm vi ghi nhớ">
+                <option value="workspace">Workspace</option>
+                <option value="global">Global</option>
+              </select>
+              <button type="submit" class="btn-subtle">Lưu</button>
+            </form>
           </div>
           <div class="env-card">
             <h3>Sprint Contract mới nhất</h3>
@@ -386,7 +403,10 @@
         </div>
 
         <div class="settings-section">
-          <h4>API Keys &amp; Endpoint (lưu cục bộ, áp dụng ngay)</h4>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+            <h4 style="margin:0;">API Keys &amp; Endpoint (áp dụng ngay)</h4>
+            <span class="badge neutral" id="secret-backend-badge">Keychain</span>
+          </div>
           <div class="key-grid">
             <label class="field"><span>Anthropic <em id="status-key-anthropic"></em></span><input type="password" id="key-anthropic" placeholder="sk-ant-..." autocomplete="off" /></label>
             <label class="field"><span>Gemini <em id="status-key-gemini"></em></span><input type="password" id="key-gemini" placeholder="AIza..." autocomplete="off" /></label>
@@ -445,7 +465,7 @@
         <div class="settings-section">
           <h4>Giấy phép &amp; Mã nguồn mở (MIT License)</h4>
           <details class="feat-card">
-            <summary><span class="feat-title">MIT License — Caltra v0.5.0</span></summary>
+            <summary><span class="feat-title">MIT License — Caltra v0.6.0</span></summary>
             <pre class="code-box" id="license-mit-text" style="margin-top:8px">Đang tải...</pre>
           </details>
           <details class="feat-card" style="margin-top:8px">

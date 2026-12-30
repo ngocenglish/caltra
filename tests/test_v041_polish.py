@@ -127,7 +127,7 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
     assert 'id="thread-list"' in html
 
     state = client.get("/api/state").json()
-    assert state["version"] == "0.5.0"
+    assert state["version"] == "0.6.0"
     assert all(c["mode"] != "demo" for c in state["slash_commands"])
     assert any(c["mode"] == "rewind" for c in state["slash_commands"])
 
@@ -136,7 +136,7 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
 
     upd = client.get("/api/updates/check")
     assert upd.status_code == 200
-    assert upd.json()["current_version"] == "0.5.0"
+    assert upd.json()["current_version"] == "0.6.0"
 
 
 def test_openai_compatible_url_normalization_and_endpoint_tester(

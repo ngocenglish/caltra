@@ -290,6 +290,11 @@ class OpenAICompatibleProvider(LLMProvider):
                                     },
                                 }
                             )
+                        elif att.media_type == "application/pdf":
+                            if att.text_content:
+                                extra_texts.append(f"[Attached PDF: {att.name}]\n{att.text_content}")
+                            else:
+                                extra_texts.append(f"[Attached PDF: {att.name} (binary PDF, no extractable text)]")
                         elif att.text_content is not None:
                             extra_texts.append(f"[Attached File: {att.name}]\n{att.text_content}")
                     text_body = msg.content

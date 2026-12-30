@@ -31,6 +31,7 @@ EXPLICIT_SECRET_KEYS = frozenset(
         "OPENROUTER_API_KEY",
         "GITHUB_TOKEN",
         "GH_TOKEN",
+        "CALTRA_SECRET_KEY",
     }
 )
 

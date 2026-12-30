@@ -242,7 +242,7 @@ class GeminiProvider(LLMProvider):
                     user_parts: list[dict[str, Any]] = []
                     extra_texts: list[str] = []
                     for att in msg.attachments:
-                        if att.media_type.startswith("image/") and att.data_base64:
+                        if (att.media_type.startswith("image/") or att.media_type == "application/pdf") and att.data_base64:
                             user_parts.append(
                                 {
                                     "inlineData": {

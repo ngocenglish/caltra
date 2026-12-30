@@ -320,10 +320,11 @@ class AnthropicProvider(LLMProvider):
                     user_blocks: list[dict[str, Any]] = []
                     extra_texts: list[str] = []
                     for att in msg.attachments:
-                        if att.media_type.startswith("image/") and att.data_base64:
+                        if (att.media_type.startswith("image/") or att.media_type == "application/pdf") and att.data_base64:
+                            block_type = "document" if att.media_type == "application/pdf" else "image"
                             user_blocks.append(
                                 {
-                                    "type": "image",
+                                    "type": block_type,
                                     "source": {
                                         "type": "base64",
                                         "media_type": att.media_type,

@@ -11,11 +11,13 @@ Provides a DeepSeek-Harness-style effortless local experience:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
 import sys
 import time
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,7 @@ from harness.config import HarnessConfig
 from harness.core.approvals import ApprovalGate, PermissionMode
 from harness.core.hooks import HookEngine
 from harness.llm.factory import create_provider
+from harness.memory.auto_memory import AutoMemoryStore
 from harness.memory.chat_db import ChatThreadStore, capture_workspace_snapshot
 from harness.memory.git_ops import GitCheckpointManager
 from harness.memory.project_rules import load_project_rules
@@ -45,13 +48,57 @@ from harness.session.events import (
     estimate_cost_usd,
 )
 from harness.tools.base import SandboxViolationError, resolve_jailed_path
+from harness.tools.lsp_client import detect_available_lsp_servers
 from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry, _normalize_base_url
 from harness.web.terminal_ws import PersistentShellSession
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
+
+
+MAX_ATTACHMENTS_PER_TURN = 6
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+
+def extract_pdf_text_from_base64(data_base64: str, max_chars: int = 24_000) -> str:
+    """Best-effort pure-Python text extraction from base64-encoded PDF streams."""
+    if not data_base64:
+        return ""
+    try:
+        raw = base64.b64decode(data_base64.encode("ascii"), validate=False)
+    except Exception:  # noqa: BLE001
+        return ""
+
+    chunks: list[str] = []
+    # Decompress /Inspect PDF stream payloads
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\n?endstream", raw, flags=re.DOTALL):
+        body = match.group(1)
+        decoded = body
+        try:
+            decoded = zlib.decompress(body)
+        except zlib.error:
+            pass
+        # Extract literal strings inside PDF text operators: (Hello) Tj or [(Hello) -20 (World)] TJ
+        for txt_match in re.finditer(rb"\(((?:\\.|[^\\)]){1,500})\)", decoded):
+            token = txt_match.group(1)
+            token = (
+                token.replace(rb"\(", b"(")
+                .replace(rb"\)", b")")
+                .replace(rb"\\", b"\\")
+                .replace(rb"\n", b"\n")
+                .replace(rb"\r", b"\r")
+                .replace(rb"\t", b"\t")
+            )
+            text = token.decode("utf-8", errors="ignore").strip()
+            if text and any(ch.isalnum() for ch in text):
+                chunks.append(text)
+        if sum(len(c) for c in chunks) >= max_chars:
+            break
+
+    merged = " ".join(chunks).strip()
+    return merged[:max_chars]
 
 
 class AttachmentPayload(BaseModel):
@@ -121,6 +168,12 @@ class WorkspaceUpdateRequest(BaseModel):
 class RuleWriteRequest(BaseModel):
     filename: str
     content: str
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str
+    category: str = "convention"
+    scope: str = "workspace"
 
 
 class ProviderTestRequest(BaseModel):
@@ -386,6 +439,11 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
             "logs": logs_list,
             "rules": _list_rule_files(root),
             "has_project_rules": bool(load_project_rules(root)),
+            "lsp_servers": detect_available_lsp_servers(),
+            "memories": [
+                m.model_dump(mode="json")
+                for m in AutoMemoryStore(root, registry.base_dir / ".harness").list_memories()
+            ],
         }
 
     @app.get("/api/workspaces/{workspace_id}/file")
@@ -463,6 +521,41 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         if target.is_file():
             target.unlink()
         return {"ok": True}
+
+    # ------------------------------------------------------------------
+    # Persistent Auto-Memory API (Workspace + Global)
+    # ------------------------------------------------------------------
+    @app.get("/api/workspaces/{workspace_id}/memories")
+    async def list_workspace_memories(workspace_id: str) -> list[dict[str, Any]]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Workspace không tồn tại.")
+        store = AutoMemoryStore(ws.resolved_path, registry.base_dir / ".harness")
+        return [m.model_dump(mode="json") for m in store.list_memories()]
+
+    @app.post("/api/workspaces/{workspace_id}/memories")
+    async def add_workspace_memory(workspace_id: str, req: MemoryCreateRequest) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Workspace không tồn tại.")
+        scope = "global" if req.scope == "global" else "workspace"
+        store = AutoMemoryStore(ws.resolved_path, registry.base_dir / ".harness")
+        try:
+            entry = store.add_memory(
+                req.content, category=req.category or "convention", scope=scope, source="manual"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "memory": entry.model_dump(mode="json")}
+
+    @app.delete("/api/workspaces/{workspace_id}/memories/{memory_id}")
+    async def delete_workspace_memory(workspace_id: str, memory_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Workspace không tồn tại.")
+        store = AutoMemoryStore(ws.resolved_path, registry.base_dir / ".harness")
+        deleted = store.delete_memory(memory_id)
+        return {"ok": True, "deleted": deleted}
 
     # ------------------------------------------------------------------
     # Settings (Hot-Reloadable, Zero Server Restart!)
@@ -742,15 +835,32 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         gate = ApprovalGate(mode=perm_mode, on_event=lambda evt, data: hub.publish(evt, data))
         hub.approval_gate = gate
 
-        attachments = [
-            Attachment(
-                name=a.name,
-                media_type=a.media_type,
-                data_base64=a.data_base64,
-                text_content=a.text_content,
+        if len(req.attachments) > MAX_ATTACHMENTS_PER_TURN:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Tối đa {MAX_ATTACHMENTS_PER_TURN} tệp đính kèm mỗi lượt.",
             )
-            for a in req.attachments
-        ]
+
+        attachments: list[Attachment] = []
+        for a in req.attachments:
+            if a.data_base64:
+                approx_bytes = (len(a.data_base64) * 3) // 4
+                if approx_bytes > MAX_ATTACHMENT_BYTES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Tệp '{a.name}' vượt quá giới hạn 10MB.",
+                    )
+            extracted_txt = a.text_content
+            if a.media_type == "application/pdf" and a.data_base64 and not extracted_txt:
+                extracted_txt = extract_pdf_text_from_base64(a.data_base64)
+            attachments.append(
+                Attachment(
+                    name=a.name,
+                    media_type=a.media_type,
+                    data_base64=a.data_base64,
+                    text_content=extracted_txt,
+                )
+            )
 
         async def _execute_job() -> None:
             try:
@@ -825,6 +935,15 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         is_delta = evt in ("assistant_delta", "thinking_delta")
                         hub.publish(evt, data, store=not is_delta)
 
+                    auto_saved = AutoMemoryStore(
+                        ws.resolved_path, registry.base_dir / ".harness"
+                    ).extract_from_user_message(goal_text)
+                    if auto_saved:
+                        hub.publish(
+                            "memory_saved",
+                            {"entries": [m.model_dump(mode="json") for m in auto_saved]},
+                        )
+
                     updated_history, result = await run_interactive_chat_turn(
                         message=goal_text,
                         attachments=attachments,
@@ -837,6 +956,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         hook_engine=hook_engine,
                         approval_gate=gate,
                         disabled_plugins=disabled_plugins,
+                        global_memory_dir=registry.base_dir / ".harness",
                         on_event=_on_chat_event,
                     )
                     hub.chat_histories[(ws.id, tid)] = updated_history
@@ -1093,7 +1213,9 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         )
         try:
             await session.start()
-            await websocket.send_json({"type": "ready", "cwd": str(ws.resolved_path)})
+            await websocket.send_json(
+                {"type": "ready", "cwd": str(ws.resolved_path), "mode": session.mode}
+            )
             while True:
                 msg = await websocket.receive_json()
                 mtype = str(msg.get("type") or "input")
@@ -1103,7 +1225,13 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         ws.resolved_path, registry.config.sandbox, on_output=_send_out
                     )
                     await session.start()
-                    await websocket.send_json({"type": "ready", "cwd": str(ws.resolved_path)})
+                    await websocket.send_json(
+                        {"type": "ready", "cwd": str(ws.resolved_path), "mode": session.mode}
+                    )
+                elif mtype == "resize":
+                    await session.resize(int(msg.get("cols") or 100), int(msg.get("rows") or 28))
+                elif mtype == "interrupt":
+                    await session.send_interrupt()
                 elif mtype == "input":
                     await session.send_command(str(msg.get("command") or ""))
         except WebSocketDisconnect:

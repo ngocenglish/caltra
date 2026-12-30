@@ -26,7 +26,11 @@ SAFE_EXEMPT_TOOLS = frozenset(
         "search_files",
         "find_symbol",
         "run_diagnostics",
+        "lsp_query",
         "github_pr_status",
+        "list_memories",
+        "remember_fact",
+        "forget_fact",
         "ask_user",
         "submit_plan",
         "submit_initialization",
@@ -55,9 +59,26 @@ class ApprovalGate:
         self._pending_approval_tools: dict[str, str] = {}
         self._pending_questions: dict[str, asyncio.Future[str]] = {}
 
-    def needs_approval(self, tool_name: str) -> bool:
+    def needs_approval(self, tool_name: str, arguments: dict[str, Any] | None = None) -> bool:
         if self.mode == "auto":
             return False
+        if tool_name == "delegate_subagent":
+            sub_type = str((arguments or {}).get("subagent_type") or "explorer").lower()
+            if sub_type == "worker":
+                return "delegate_subagent" not in self._session_allowed_tools
+            return self.mode == "ask_all" and "delegate_subagent" not in self._session_allowed_tools
+        if tool_name == "delegate_parallel_subagents":
+            tasks = (arguments or {}).get("tasks") or []
+            has_worker = any(
+                isinstance(t, dict) and str(t.get("subagent_type") or "").lower() == "worker"
+                for t in tasks
+            )
+            if has_worker:
+                return "delegate_parallel_subagents" not in self._session_allowed_tools
+            return (
+                self.mode == "ask_all"
+                and "delegate_parallel_subagents" not in self._session_allowed_tools
+            )
         if tool_name in self._session_allowed_tools or tool_name in SAFE_EXEMPT_TOOLS:
             return False
         if self.mode == "ask_dangerous":

@@ -1,5 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } = require("electron");
 const { spawn, execFile } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const net = require("net");
@@ -8,6 +9,7 @@ const path = require("path");
 let mainWindow = null;
 let backendProc = null;
 let backendPort = null;
+let autoUpdaterRef = null;
 
 // Enforce single desktop instance
 const gotLock = app.requestSingleInstanceLock();
@@ -148,6 +150,70 @@ function createWindow(targetUrl) {
   mainWindow.loadURL(targetUrl);
 }
 
+function resolveMasterSecretKey(dataDir) {
+  try {
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+      return "";
+    }
+    const keyFile = path.join(dataDir, ".master.key.enc");
+    if (fs.existsSync(keyFile)) {
+      const b64 = fs.readFileSync(keyFile, "utf8").trim();
+      if (b64) {
+        const decrypted = safeStorage.decryptString(Buffer.from(b64, "base64"));
+        if (decrypted && decrypted.length >= 32) {
+          return decrypted;
+        }
+      }
+    }
+    const generated = crypto.randomBytes(32).toString("hex");
+    const encrypted = safeStorage.encryptString(generated).toString("base64");
+    fs.writeFileSync(keyFile, encrypted, { encoding: "utf8", mode: 0o600 });
+    return generated;
+  } catch {
+    return "";
+  }
+}
+
+function sendUpdateStatus(payload) {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+    mainWindow.webContents.send("desktop:update-status", payload);
+  }
+}
+
+function initAutoUpdater() {
+  if (!app.isPackaged || autoUpdaterRef) return;
+  try {
+    const { autoUpdater } = require("electron-updater");
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdaterRef = autoUpdater;
+
+    autoUpdater.on("checking-for-update", () => {
+      sendUpdateStatus({ status: "checking" });
+    });
+    autoUpdater.on("update-available", (info) => {
+      sendUpdateStatus({ status: "available", version: info?.version || "" });
+    });
+    autoUpdater.on("update-not-available", (info) => {
+      sendUpdateStatus({ status: "not-available", version: info?.version || "" });
+    });
+    autoUpdater.on("download-progress", (progress) => {
+      sendUpdateStatus({
+        status: "downloading",
+        percent: Math.round(Number(progress?.percent || 0)),
+      });
+    });
+    autoUpdater.on("update-downloaded", (info) => {
+      sendUpdateStatus({ status: "downloaded", version: info?.version || "" });
+    });
+    autoUpdater.on("error", (err) => {
+      sendUpdateStatus({ status: "error", message: String(err?.message || err) });
+    });
+  } catch {
+    autoUpdaterRef = null;
+  }
+}
+
 ipcMain.handle("desktop:pick-folder", async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: "Chọn thư mục Workspace dự án",
@@ -157,11 +223,43 @@ ipcMain.handle("desktop:pick-folder", async () => {
   return res.filePaths[0];
 });
 
+ipcMain.handle("desktop:check-update", async () => {
+  if (!app.isPackaged) return { ok: false, reason: "dev_mode" };
+  initAutoUpdater();
+  if (!autoUpdaterRef) return { ok: false, reason: "unavailable" };
+  try {
+    const res = await autoUpdaterRef.checkForUpdates();
+    return { ok: true, version: res?.updateInfo?.version || "" };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle("desktop:download-update", async () => {
+  if (!app.isPackaged || !autoUpdaterRef) return { ok: false, reason: "unavailable" };
+  try {
+    await autoUpdaterRef.downloadUpdate();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle("desktop:install-update", async () => {
+  if (!app.isPackaged || !autoUpdaterRef) return { ok: false, reason: "unavailable" };
+  stopBackend();
+  setImmediate(() => {
+    autoUpdaterRef.quitAndInstall(false, true);
+  });
+  return { ok: true };
+});
+
 app.whenReady().then(async () => {
   try {
     backendPort = await findFreePort();
     const dataDir = path.join(app.getPath("userData"), "studio");
     fs.mkdirSync(dataDir, { recursive: true });
+    const masterKey = resolveMasterSecretKey(dataDir);
 
     const { cmd, args, cwd } = resolveBackendCommand(backendPort, dataDir);
     backendProc = spawn(cmd, args, {
@@ -169,6 +267,7 @@ app.whenReady().then(async () => {
       stdio: "ignore",
       detached: process.platform !== "win32",
       windowsHide: true,
+      env: masterKey ? { ...process.env, CALTRA_SECRET_KEY: masterKey } : process.env,
     });
 
     backendProc.on("exit", () => {
@@ -178,6 +277,12 @@ app.whenReady().then(async () => {
     const url = `http://127.0.0.1:${backendPort}`;
     await waitForBackend(`${url}/api/state`, 30000);
     createWindow(url);
+    initAutoUpdater();
+    if (app.isPackaged && autoUpdaterRef) {
+      setTimeout(() => {
+        autoUpdaterRef.checkForUpdates().catch(() => {});
+      }, 5000);
+    }
   } catch (err) {
     dialog.showErrorBox("Lỗi khởi động Caltra", String(err.message || err));
     stopBackend();

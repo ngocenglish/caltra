@@ -1619,6 +1619,17 @@ code {
 .ansi-yellow { color: var(--state-warn); }
 .ansi-blue { color: var(--accent-info); }
 
+.mem-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.mem-item {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
+  font-size: 12px; line-height: 1.45;
+}
+.mem-item-text { flex: 1; min-width: 0; word-break: break-word; }
+.mem-add-form { display: flex; gap: 6px; align-items: center; }
+.mem-add-form input { flex: 1; min-width: 0; }
+.mem-add-form select { width: auto; }
+
 /* ===================== RESPONSIVE ===================== */
 @media (max-width: 1120px) {
   .col-resizer { display: none; }

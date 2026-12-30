@@ -1,6 +1,6 @@
 {
   "name": "caltra",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Caltra — Cross-platform AI Agent Harness Desktop App (Windows, macOS, Linux)",
   "homepage": "https://github.com/ngocenglish/caltra",
   "main": "main.js",
@@ -15,6 +15,9 @@
     "dist:mac": "electron-builder --mac dmg",
     "dist:linux": "electron-builder --linux AppImage deb"
   },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
   "devDependencies": {
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0"
@@ -22,6 +25,13 @@
   "build": {
     "appId": "com.caltra.harness",
     "productName": "Caltra",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ngocenglish",
+        "repo": "caltra"
+      }
+    ],
     "directories": {
       "output": "dist",
       "buildResources": "build"

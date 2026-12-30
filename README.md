@@ -157,10 +157,24 @@ harness inspect-session .\todo_app\.harness\logs\<ten_file>.jsonl
 | `src/harness/workflows/patterns.py` | **Building Effective Agents:** `ComplexityRouter`, `PromptChain`, `ParallelSectioning`, `ParallelVoting`, `EvaluatorOptimizer` |
 | `src/harness/agents/roles.py` | **Sprint Contract Negotiation:** Đàm phán hai chiều Generator ↔ Evaluator trước khi viết code |
 | `src/harness/orchestrator.py` | **5D Hard-Floor Rubric & Parallel Git Worktrees:** Chấm điểm sàn cứng 5 chiều & chạy song song nhiều nhánh worktree |
+| `src/harness/web/secrets.py` | **Encrypted Secrets:** Mã hoá API keys qua Electron OS Keychain (`safeStorage`) / Windows DPAPI |
+| `src/harness/tools/lsp_client.py` | **Multi-Language LSP Client:** Giao tiếp Language Server qua JSON-RPC 2.0 (`definition`, `hover`, `references`) |
+| `src/harness/memory/auto_memory.py` | **Cross-Thread Auto-Memory:** Tự ghi nhớ sở thích & quy ước dự án vào `.harness/MEMORY.md` |
 
 ---
 
-## 5. Giấy phép (License)
+## 5. Nâng cấp Caltra v0.6.0 (Production Desktop & Frontier Agent)
+
+- **CI Test Gate & Auto-Updater (`electron-updater`):** Kiểm thử `pytest` đa nền tảng trong `.github/workflows/ci.yml`, cổng kiểm thử trước khi phát hành `release-desktop.yml`, hỗ trợ Code Signing tùy chọn qua GitHub Secrets và tự kiểm tra/tải bản mới ngay trong ứng dụng Desktop.
+- **Bảo mật OS Keychain / Windows DPAPI:** Tự động mã hóa và migrate API keys sang `.harness/secrets.json` (tách khỏi `.env` thuần).
+- **Đa phương thức (Images + PDF + Drag & Drop / Paste):** Dán ảnh clipboard, kéo-thả PDF/tệp, gửi PDF native (`document` / `inlineData`) cho Anthropic/Gemini và trích xuất text cho model OpenAI-compatible.
+- **Subagent Git Worktree cô lập & Parallel Fan-Out:** `delegate_subagent(subagent_type="worker", use_worktree=True, auto_merge=True)` và `delegate_parallel_subagents` (tối đa 4 task đồng thời).
+- **Terminal PTY/VT100 & LSP Client đa ngôn ngữ:** Hỗ trợ PTY trên macOS/Linux, tín hiệu ngắt `^C`, resize WebSocket và công cụ `lsp_query`.
+- **Auto-Memory xuyên phiên:** Trích xuất tự động quy ước, lưu workspace/global và quản lý trực tiếp trong tab Môi trường.
+
+---
+
+## 6. Giấy phép (License)
 
 - Dự án **Caltra** được phát hành theo giấy phép **MIT License** — xem toàn văn tại [LICENSE](LICENSE).
 - Danh sách giấy phép và ghi nhận các thư viện, font chữ mã nguồn mở đi kèm xem tại [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from harness.config import HarnessConfig, RoleModelConfig, _load_dotenv_if_present
 from harness.tools.shell import is_docker_available
+from harness.web.secrets import active_secret_backend, decrypt_secret, encrypt_secret
 
 PROVIDER_ENV_KEYS: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
@@ -68,15 +69,80 @@ class StudioRegistry:
     def __init__(self, base_dir: Path) -> None:
         self.base_dir = base_dir.resolve()
         self.state_path = self.base_dir / ".harness" / "studio_state.json"
+        self.secrets_path = self.base_dir / ".harness" / "secrets.json"
         self.config_path = self.base_dir / "harness.toml"
         self.env_path = self.base_dir / ".env"
         _load_dotenv_if_present(self.env_path)
+        self._load_and_migrate_secrets()
         self.config: HarnessConfig = HarnessConfig.load(
             self.config_path if self.config_path.exists() else None
         )
         self.state: StudioPersistedState = self._load_state()
         self._apply_saved_config_overrides()
         self._bootstrap_default_workspaces()
+
+    def _read_secrets_map(self) -> dict[str, str]:
+        if not self.secrets_path.is_file():
+            return {}
+        try:
+            raw = json.loads(self.secrets_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {str(k): str(v) for k, v in raw.items() if isinstance(v, str)}
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
+
+    def _write_secrets_map(self, data: dict[str, str]) -> None:
+        self.secrets_path.parent.mkdir(parents=True, exist_ok=True)
+        self.secrets_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def _load_and_migrate_secrets(self) -> None:
+        stored = self._read_secrets_map()
+        for env_name, enc_val in stored.items():
+            if os.getenv(env_name, "").strip():
+                continue
+            try:
+                plain = decrypt_secret(enc_val)
+                if plain:
+                    os.environ[env_name] = plain
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Migrate legacy plaintext API keys from .env into encrypted secrets.json when possible
+        if self.env_path.is_file() and active_secret_backend() != "plaintext":
+            env_lines = self.env_path.read_text(encoding="utf-8").splitlines()
+            provider_envs = set(PROVIDER_ENV_KEYS.values())
+            kept_lines: list[str] = []
+            changed = False
+            for line in env_lines:
+                stripped = line.strip()
+                matched_key = None
+                if stripped and not stripped.startswith("#") and "=" in stripped:
+                    k, v = stripped.split("=", 1)
+                    k_clean = k.strip()
+                    v_clean = v.strip().strip('"').strip("'")
+                    if k_clean in provider_envs:
+                        matched_key = k_clean
+                        if v_clean and k_clean not in stored:
+                            stored[k_clean] = encrypt_secret(v_clean)
+                        changed = True
+                if matched_key is None:
+                    kept_lines.append(line)
+            if changed:
+                self._write_secrets_map(stored)
+                new_env = "\n".join(kept_lines).strip()
+                self.env_path.write_text((new_env + "\n") if new_env else "", encoding="utf-8")
+
+    def _upsert_secret(self, env_name: str, plaintext: str | None) -> None:
+        stored = self._read_secrets_map()
+        if plaintext is None:
+            stored.pop(env_name, None)
+        else:
+            stored[env_name] = encrypt_secret(plaintext)
+        self._write_secrets_map(stored)
+        # Ensure plaintext key is not left behind in .env
+        if self.env_path.is_file():
+            self._upsert_dotenv(env_name, None)
 
     def _apply_saved_config_overrides(self) -> None:
         overrides = self.state.config_overrides
@@ -250,12 +316,13 @@ class StudioRegistry:
             "hooks": [h.model_dump() for h in self.config.hooks],
             "mcp_servers": [m.model_dump() for m in self.config.mcp_servers],
             "api_keys": keys_status,
+            "secret_storage_backend": active_secret_backend(),
             "ollama_base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
             "openai_base_url": os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
         }
 
     def apply_settings_update(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Update live config + API keys in os.environ and persist `.env` without restarting server."""
+        """Update live config + encrypted API keys cleanly without restarting server."""
         api_keys = payload.get("api_keys") or {}
         if isinstance(api_keys, dict):
             for provider, raw_key in api_keys.items():
@@ -265,10 +332,10 @@ class StudioRegistry:
                 cleaned = str(raw_key).strip()
                 if cleaned == "__CLEAR__":
                     os.environ.pop(env_name, None)
-                    self._upsert_dotenv(env_name, None)
+                    self._upsert_secret(env_name, None)
                 elif cleaned:
                     os.environ[env_name] = cleaned
-                    self._upsert_dotenv(env_name, cleaned)
+                    self._upsert_secret(env_name, cleaned)
 
         if "ollama_base_url" in payload and str(payload["ollama_base_url"]).strip():
             url = _normalize_base_url(str(payload["ollama_base_url"]))

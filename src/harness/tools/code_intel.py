@@ -13,6 +13,11 @@ from typing import Any
 
 from harness.config import SandboxConfig
 from harness.tools.base import SandboxViolationError, ToolRegistry, resolve_jailed_path
+from harness.tools.lsp_client import (
+    LSPClient,
+    detect_available_lsp_servers,
+    resolve_lsp_command_for_file,
+)
 from harness.tools.shell import execute_guarded_command
 
 IGNORED_INTEL_DIRS = frozenset(
@@ -187,4 +192,97 @@ def register_code_intel_tools(
             "required": ["symbol"],
         },
         handler=_find_symbol,
+    )
+
+    def _identifier_at(text: str, line_one_idx: int, character: int) -> str:
+        lines = text.splitlines()
+        if not (1 <= line_one_idx <= len(lines)):
+            return ""
+        ln = lines[line_one_idx - 1]
+        if not ln:
+            return ""
+        col = max(0, min(len(ln) - 1, character))
+        start = col
+        while start > 0 and (ln[start - 1].isalnum() or ln[start - 1] == "_"):
+            start -= 1
+        end = col
+        while end < len(ln) and (ln[end].isalnum() or ln[end] == "_"):
+            end += 1
+        return ln[start:end].strip("_") or ln[start:end]
+
+    async def _lsp_query(args: dict[str, Any]) -> str:
+        action = str(args.get("action") or "status").lower()
+        if action == "status":
+            servers = detect_available_lsp_servers()
+            lines = [
+                f"- {lang}: {path or '(not installed)'}" for lang, path in servers.items()
+            ]
+            return "[Available LSP Servers]\n" + "\n".join(lines)
+
+        rel = str(args.get("path") or "")
+        if not rel:
+            return "LSP_ERROR: `path` is required for definition, hover, and references actions."
+        try:
+            target = resolve_jailed_path(root, rel, for_write=False)
+        except SandboxViolationError as exc:
+            return f"SANDBOX_ERROR: {exc}"
+        if not target.is_file():
+            return f"LSP_ERROR: File not found: {rel}"
+
+        line_num = max(1, int(args.get("line") or 1))
+        char_num = max(0, int(args.get("character") or 0))
+        resolved = resolve_lsp_command_for_file(target)
+        if resolved is None:
+            text = target.read_text(encoding="utf-8", errors="replace")
+            ident = _identifier_at(text, line_num, char_num)
+            fallback_hits = find_symbol_occurrences(root, root, ident) if ident else []
+            hint = ", ".join(f"{k}={'OK' if v else 'missing'}" for k, v in detect_available_lsp_servers().items())
+            if fallback_hits:
+                return (
+                    f"[LSP Fallback via AST/Regex for '{ident}' ({hint})]\n"
+                    + "\n".join(fallback_hits[:25])
+                )
+            return f"No LSP server installed for `{target.suffix}` ({hint}) and no symbol found at line {line_num}:{char_num}."
+
+        lang, lang_id, cmd = resolved
+        text = target.read_text(encoding="utf-8", errors="replace")
+        try:
+            async with LSPClient(cmd, root) as client:
+                await client.initialize(root)
+                await client.did_open(target, lang_id, text)
+                if action == "definition":
+                    res = await client.definition(target, line_num - 1, char_num)
+                elif action == "hover":
+                    res = await client.hover(target, line_num - 1, char_num)
+                elif action == "references":
+                    res = await client.references(target, line_num - 1, char_num)
+                else:
+                    return f"Unsupported LSP action: {action}"
+            if not res:
+                return f"[LSP {lang}] No results at {rel}:{line_num}:{char_num}."
+            return f"[LSP {lang} ({action})]\n{res}"
+        except Exception as exc:  # noqa: BLE001
+            return f"LSP_ERROR ({lang}): {exc}"
+
+    registry.register(
+        name="lsp_query",
+        description=(
+            "Query semantic Language Server Protocol intelligence (`status`, `definition`, `hover`, `references`) "
+            "using installed Python/TS/Rust/Go/C++ language servers with automatic AST/regex fallback."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["status", "definition", "hover", "references"],
+                    "description": "LSP query action to run",
+                },
+                "path": {"type": "string", "description": "Relative file path for symbol lookup"},
+                "line": {"type": "integer", "description": "1-indexed line number"},
+                "character": {"type": "integer", "description": "0-indexed column offset"},
+            },
+            "required": ["action"],
+        },
+        handler=_lsp_query,
     )

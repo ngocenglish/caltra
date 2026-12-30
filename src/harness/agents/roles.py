@@ -41,9 +41,11 @@ from harness.schemas import (
 )
 from harness.tools.base import ToolRegistry
 from harness.tools.browser import register_browser_qa_tools
+from harness.tools.code_intel import register_code_intel_tools
 from harness.tools.filesystem import register_filesystem_tools
 from harness.tools.shell import DevServerManager, register_execution_tools
 from harness.tools.subagent import register_subagent_tool
+from harness.tools.web_tools import register_web_tools
 
 
 def _register_pydantic_terminal_tool(
@@ -122,6 +124,9 @@ async def run_planner_session(
 ) -> tuple[PlannerOutput, SessionResult]:
     registry = ToolRegistry(max_output_chars=cfg.loop.tool_output_max_chars)
     register_filesystem_tools(registry, workspace_root, read_only=True)
+    register_code_intel_tools(registry, workspace_root, cfg.sandbox)
+    if cfg.harness.enable_web_tools:
+        register_web_tools(registry)
     PluginManager(workspace_root, disabled_ids=disabled_plugins).mount_tools(registry, cfg.sandbox)
     register_subagent_tool(
         registry,
@@ -423,6 +428,9 @@ async def run_generator_session(
         verification_timeout_sec=cfg.harness.verification_timeout_sec,
         dev_server_manager=dev_servers,
     )
+    register_code_intel_tools(registry, workspace_root, cfg.sandbox)
+    if cfg.harness.enable_web_tools:
+        register_web_tools(registry)
     PluginManager(workspace_root, disabled_ids=disabled_plugins).mount_tools(registry, cfg.sandbox)
     if cfg.harness.enable_browser_qa_tools:
         register_browser_qa_tools(registry, screenshots_dir)
@@ -541,6 +549,7 @@ async def run_evaluator_session(
         verification_timeout_sec=cfg.harness.verification_timeout_sec,
         dev_server_manager=dev_servers,
     )
+    register_code_intel_tools(registry, workspace_root, cfg.sandbox)
     if cfg.harness.enable_browser_qa_tools:
         register_browser_qa_tools(registry, screenshots_dir)
     _register_pydantic_terminal_tool(

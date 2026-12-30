@@ -427,3 +427,18 @@ def web_cmd(
 
     fastapi_app = create_app(base_dir=Path.cwd())
     uvicorn.run(fastapi_app, host=host, port=port, log_level="info")
+
+
+@app.command("acp")
+def acp_cmd(
+    workspace: Annotated[
+        Path, typer.Option("--workspace", "-w", help="Workspace directory for ACP session")
+    ] = Path("."),
+    config: Annotated[Path | None, typer.Option("--config", "-c", help="Path to harness.toml")] = None,
+) -> None:
+    """Start a headless Agent Client Protocol (ACP) JSON-RPC 2.0 server over stdio."""
+    from harness.acp.server import ACPServer
+
+    cfg = HarnessConfig.load(config)
+    server = ACPServer(workspace, cfg)
+    asyncio.run(server.serve_stdio())

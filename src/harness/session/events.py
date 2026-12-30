@@ -38,8 +38,11 @@ def estimate_cost_usd(model: str, usage: TokenUsage) -> float:
     if rates is None:
         return 0.0
     in_rate, out_rate = rates
+    cached_in = max(0, usage.cached_input_tokens)
+    uncached_in = max(0, usage.input_tokens - cached_in)
     return round(
-        (usage.input_tokens / 1_000_000.0) * in_rate
+        (uncached_in / 1_000_000.0) * in_rate
+        + (cached_in / 1_000_000.0) * (in_rate * 0.1)
         + (usage.output_tokens / 1_000_000.0) * out_rate,
         6,
     )
@@ -136,6 +139,7 @@ class TelemetryEntry(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     thinking_tokens: int = 0
+    cached_input_tokens: int = 0
     compactions: int = 0
     estimated_cost_usd: float = 0.0
 
@@ -168,6 +172,7 @@ class TelemetryLedger:
             "total_input_tokens": sum(e.input_tokens for e in entries),
             "total_output_tokens": sum(e.output_tokens for e in entries),
             "total_thinking_tokens": sum(e.thinking_tokens for e in entries),
+            "total_cached_input_tokens": sum(e.cached_input_tokens for e in entries),
             "total_compactions": sum(e.compactions for e in entries),
             "total_estimated_cost_usd": round(sum(e.estimated_cost_usd for e in entries), 4),
         }

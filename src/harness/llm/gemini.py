@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from typing import Any
 
 import httpx
 
-from harness.llm.base import LLMError, LLMProvider, ToolSpec, with_http_retries
+from harness.llm.base import DeltaCallback, LLMError, LLMProvider, ToolSpec, with_http_retries
 from harness.schemas import ChatMessage, LLMResponse, TokenUsage, ToolCall
 
 
@@ -116,6 +117,114 @@ class GeminiProvider(LLMProvider):
         return LLMResponse(
             content="\n".join(text_parts).strip(),
             thinking="\n".join(thought_parts).strip(),
+            tool_calls=tool_calls,
+            usage=usage,
+            stop_reason="tool_use" if tool_calls else "end_turn",
+            raw_model=self.model_name,
+        )
+
+    async def generate_stream(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 8192,
+        thinking_budget_tokens: int = 0,
+        *,
+        on_text_delta: DeltaCallback | None = None,
+        on_thinking_delta: DeltaCallback | None = None,
+    ) -> LLMResponse:
+        if not self.api_key:
+            raise LLMError("Missing GEMINI_API_KEY (or GOOGLE_API_KEY) environment variable.")
+
+        gen_cfg: dict[str, Any] = {
+            "temperature": temperature,
+            "maxOutputTokens": max_tokens,
+        }
+        if thinking_budget_tokens > 0:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": thinking_budget_tokens}
+
+        payload: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": self._convert_messages(messages),
+            "generationConfig": gen_cfg,
+        }
+        if tools:
+            payload["tools"] = [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": _sanitize_schema_for_gemini(t.parameters),
+                        }
+                        for t in tools
+                    ]
+                }
+            ]
+
+        url = f"{self.base_url}/models/{self.model_name}:streamGenerateContent?alt=sse"
+        text_parts: list[str] = []
+        thought_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+        usage_meta: dict[str, Any] = {}
+
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            async with client.stream(
+                "POST",
+                url,
+                headers={"x-goog-api-key": self.api_key, "content-type": "application/json"},
+                json=payload,
+            ) as resp:
+                if resp.status_code >= 400:
+                    err_body = (await resp.aread()).decode("utf-8", errors="replace")[:600]
+                    raise LLMError(f"HTTP {resp.status_code} from Gemini API: {err_body}")
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    raw_data = line[5:].strip()
+                    if not raw_data or raw_data == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(raw_data)
+                    except json.JSONDecodeError:
+                        continue
+                    if chunk.get("usageMetadata"):
+                        usage_meta = chunk["usageMetadata"]
+                    candidates = chunk.get("candidates") or []
+                    if not candidates:
+                        continue
+                    for part in candidates[0].get("content", {}).get("parts", []):
+                        if part.get("thought") and part.get("text"):
+                            piece = part["text"]
+                            thought_parts.append(piece)
+                            if on_thinking_delta is not None:
+                                on_thinking_delta(piece)
+                        elif part.get("text"):
+                            piece = part["text"]
+                            text_parts.append(piece)
+                            if on_text_delta is not None:
+                                on_text_delta(piece)
+                        if "functionCall" in part:
+                            fc = part["functionCall"]
+                            tool_calls.append(
+                                ToolCall(
+                                    id=f"call_{uuid.uuid4().hex[:10]}",
+                                    name=fc["name"],
+                                    arguments=fc.get("args") or {},
+                                )
+                            )
+
+        usage = TokenUsage(
+            input_tokens=int(usage_meta.get("promptTokenCount", 0)),
+            output_tokens=int(usage_meta.get("candidatesTokenCount", 0)),
+            thinking_tokens=int(usage_meta.get("thoughtsTokenCount", 0)),
+            cached_input_tokens=int(usage_meta.get("cachedContentTokenCount", 0)),
+        )
+        return LLMResponse(
+            content="".join(text_parts).strip(),
+            thinking="".join(thought_parts).strip(),
             tool_calls=tool_calls,
             usage=usage,
             stop_reason="tool_use" if tool_calls else "end_turn",

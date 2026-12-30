@@ -74,7 +74,7 @@ def test_chat_history_persists_across_app_restarts_and_clears(tmp_path: Path) ->
             break
         time.sleep(0.05)
 
-    assert (ws_dir / ".harness" / "chat_history.json").is_file()
+    assert (ws_dir / ".harness" / "chat.db").is_file()
 
     # Fresh app instance simulating restart
     app2 = create_app(base_dir=tmp_path, default_config=cfg)
@@ -87,10 +87,11 @@ def test_chat_history_persists_across_app_restarts_and_clears(tmp_path: Path) ->
     assert "user_turn" in evt_names
     assert "assistant_reply" in evt_names
 
-    # Clearing chat removes persisted file
+    # Clearing chat removes threads in SQLite store
     clr = c2.post(f"/api/runs/clear?workspace_id={ws_id}&clear_chat=true")
     assert clr.status_code == 200
-    assert not (ws_dir / ".harness" / "chat_history.json").exists()
+    restored_after = c2.get(f"/api/workspaces/{ws_id}/chat").json()
+    assert restored_after["message_count"] == 0
 
 
 def test_hub_marks_replayed_gates_resolved() -> None:
@@ -110,10 +111,10 @@ def test_hub_marks_replayed_gates_resolved() -> None:
 
 
 def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
-    assert _is_newer_version("0.4.5", "0.4.4") is True
-    assert _is_newer_version("v0.5.0", "0.4.4") is True
-    assert _is_newer_version("0.4.4", "0.4.4") is False
-    assert _is_newer_version("0.3.9", "0.4.4") is False
+    assert _is_newer_version("0.5.1", "0.5.0") is True
+    assert _is_newer_version("v0.6.0", "0.5.0") is True
+    assert _is_newer_version("0.5.0", "0.5.0") is False
+    assert _is_newer_version("0.4.9", "0.5.0") is False
 
     app = create_app(base_dir=tmp_path)
     client = TestClient(app)
@@ -123,17 +124,19 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
     assert 'data-mode="demo"' not in html
     assert 'id="url-openai"' in html
     assert 'id="btn-test-openai"' in html
+    assert 'id="thread-list"' in html
 
     state = client.get("/api/state").json()
-    assert state["version"] == "0.4.4"
+    assert state["version"] == "0.5.0"
     assert all(c["mode"] != "demo" for c in state["slash_commands"])
+    assert any(c["mode"] == "rewind" for c in state["slash_commands"])
 
     bad_demo = client.post("/api/runs/start", json={"mode": "demo", "goal": "anything"})
     assert bad_demo.status_code == 400
 
     upd = client.get("/api/updates/check")
     assert upd.status_code == 200
-    assert upd.json()["current_version"] == "0.4.4"
+    assert upd.json()["current_version"] == "0.5.0"
 
 
 def test_openai_compatible_url_normalization_and_endpoint_tester(

@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from harness.llm.base import LLMError, LLMProvider, ToolSpec, with_http_retries
+from harness.llm.base import DeltaCallback, LLMError, LLMProvider, ToolSpec, with_http_retries
 from harness.schemas import ChatMessage, LLMResponse, TokenUsage, ToolCall
 
 
@@ -109,10 +109,12 @@ class OpenAICompatibleProvider(LLMProvider):
 
         usage_raw = data.get("usage") or {}
         comp_details = usage_raw.get("completion_tokens_details") or {}
+        prompt_details = usage_raw.get("prompt_tokens_details") or {}
         usage = TokenUsage(
             input_tokens=usage_raw.get("prompt_tokens", 0),
             output_tokens=usage_raw.get("completion_tokens", 0),
             thinking_tokens=comp_details.get("reasoning_tokens", 0),
+            cached_input_tokens=prompt_details.get("cached_tokens", 0),
         )
 
         return LLMResponse(
@@ -122,6 +124,148 @@ class OpenAICompatibleProvider(LLMProvider):
             usage=usage,
             stop_reason="tool_use" if tool_calls else (choice.get("finish_reason") or "end_turn"),
             raw_model=data.get("model", self.model_name),
+        )
+
+    async def generate_stream(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 8192,
+        thinking_budget_tokens: int = 0,
+        *,
+        on_text_delta: DeltaCallback | None = None,
+        on_thinking_delta: DeltaCallback | None = None,
+    ) -> LLMResponse:
+        if not self.is_local and not self.api_key:
+            raise LLMError("Missing OPENAI_API_KEY environment variable.")
+
+        base_payload: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": self._convert_messages(system_prompt, messages),
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+        if thinking_budget_tokens > 0 and any(
+            tag in self.model_name.lower() for tag in ("o1", "o3", "o4", "gpt-5", "r1", "qwq")
+        ):
+            effort = "high" if thinking_budget_tokens >= 8192 else ("medium" if thinking_budget_tokens >= 2048 else "low")
+            base_payload["reasoning_effort"] = effort
+        if tools:
+            base_payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    },
+                }
+                for t in tools
+            ]
+
+        headers = {"content-type": "application/json"}
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
+
+        text_chunks: list[str] = []
+        thinking_chunks: list[str] = []
+        tc_acc: dict[int, dict[str, Any]] = {}
+        usage_raw: dict[str, Any] = {}
+        finish_reason = "end_turn"
+        raw_model = self.model_name
+
+        async def _consume(payload_to_send: dict[str, Any]) -> int:
+            nonlocal usage_raw, finish_reason, raw_model
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                async with client.stream(
+                    "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload_to_send
+                ) as resp:
+                    if resp.status_code >= 400:
+                        if resp.status_code in (400, 422) and "stream_options" in payload_to_send:
+                            await resp.aread()
+                            return resp.status_code
+                        err_body = (await resp.aread()).decode("utf-8", errors="replace")[:600]
+                        raise LLMError(f"HTTP {resp.status_code} from LLM API: {err_body}")
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw_data = line[5:].strip()
+                        if not raw_data or raw_data == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(raw_data)
+                        except json.JSONDecodeError:
+                            continue
+                        raw_model = chunk.get("model") or raw_model
+                        if chunk.get("usage"):
+                            usage_raw = chunk["usage"]
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        c0 = choices[0]
+                        if c0.get("finish_reason"):
+                            finish_reason = c0["finish_reason"]
+                        delta = c0.get("delta") or {}
+                        r_piece = delta.get("reasoning_content")
+                        if r_piece:
+                            thinking_chunks.append(r_piece)
+                            if on_thinking_delta is not None:
+                                on_thinking_delta(r_piece)
+                        c_piece = delta.get("content")
+                        if c_piece:
+                            text_chunks.append(c_piece)
+                            if on_text_delta is not None:
+                                on_text_delta(c_piece)
+                        for raw_tc in delta.get("tool_calls") or []:
+                            idx = int(raw_tc.get("index", 0))
+                            acc = tc_acc.setdefault(idx, {"id": "", "name": "", "args": []})
+                            if raw_tc.get("id"):
+                                acc["id"] = raw_tc["id"]
+                            fn = raw_tc.get("function") or {}
+                            if fn.get("name"):
+                                acc["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                acc["args"].append(fn["arguments"])
+                    return 200
+
+        status = await _consume({**base_payload, "stream_options": {"include_usage": True}})
+        if status in (400, 422):
+            await _consume(base_payload)
+
+        tool_calls: list[ToolCall] = []
+        for idx in sorted(tc_acc):
+            acc = tc_acc[idx]
+            raw_args = "".join(acc["args"]) or "{}"
+            try:
+                parsed = json.loads(raw_args)
+            except json.JSONDecodeError:
+                parsed = {"_raw": raw_args}
+            tool_calls.append(
+                ToolCall(
+                    id=acc["id"] or f"call_{uuid.uuid4().hex[:10]}",
+                    name=acc["name"],
+                    arguments=parsed if isinstance(parsed, dict) else {},
+                )
+            )
+
+        comp_details = usage_raw.get("completion_tokens_details") or {}
+        prompt_details = usage_raw.get("prompt_tokens_details") or {}
+        usage = TokenUsage(
+            input_tokens=int(usage_raw.get("prompt_tokens", 0)),
+            output_tokens=int(usage_raw.get("completion_tokens", 0)),
+            thinking_tokens=int(comp_details.get("reasoning_tokens", 0)),
+            cached_input_tokens=int(prompt_details.get("cached_tokens", 0)),
+        )
+        return LLMResponse(
+            content="".join(text_chunks).strip(),
+            thinking="".join(thinking_chunks).strip(),
+            tool_calls=tool_calls,
+            usage=usage,
+            stop_reason="tool_use" if tool_calls else finish_reason,
+            raw_model=raw_model,
         )
 
     @staticmethod

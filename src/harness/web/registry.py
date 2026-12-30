@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from harness.config import HarnessConfig, RoleModelConfig, _load_dotenv_if_present
+from harness.tools.shell import is_docker_available
 
 PROVIDER_ENV_KEYS: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
@@ -96,6 +97,9 @@ class StudioRegistry:
             if isinstance(overrides.get("loop"), dict):
                 merged_l = {**self.config.loop.model_dump(), **overrides["loop"]}
                 self.config.loop = self.config.loop.__class__.model_validate(merged_l)
+            if isinstance(overrides.get("sandbox"), dict):
+                merged_s = {**self.config.sandbox.model_dump(), **overrides["sandbox"]}
+                self.config.sandbox = self.config.sandbox.__class__.model_validate(merged_s)
         except Exception:  # noqa: BLE001
             pass
 
@@ -236,6 +240,12 @@ class StudioRegistry:
                 "allow_shell": self.config.sandbox.allow_shell,
                 "scrub_secret_env_vars": self.config.sandbox.scrub_secret_env_vars,
                 "command_timeout_sec": self.config.sandbox.command_timeout_sec,
+                "use_docker_sandbox": self.config.sandbox.use_docker_sandbox,
+                "docker_image": self.config.sandbox.docker_image,
+                "docker_network_disabled": self.config.sandbox.docker_network_disabled,
+                "docker_memory_limit": self.config.sandbox.docker_memory_limit,
+                "docker_cpu_limit": self.config.sandbox.docker_cpu_limit,
+                "docker_available": is_docker_available(),
             },
             "hooks": [h.model_dump() for h in self.config.hooks],
             "mcp_servers": [m.model_dump() for m in self.config.mcp_servers],
@@ -288,6 +298,10 @@ class StudioRegistry:
             merged_l = {**self.config.loop.model_dump(), **payload["loop"]}
             self.config.loop = self.config.loop.__class__.model_validate(merged_l)
 
+        if isinstance(payload.get("sandbox"), dict):
+            merged_s = {**self.config.sandbox.model_dump(), **payload["sandbox"]}
+            self.config.sandbox = self.config.sandbox.__class__.model_validate(merged_s)
+
         if "permission_mode" in payload and str(payload["permission_mode"]).strip() in (
             "auto",
             "ask_dangerous",
@@ -300,6 +314,7 @@ class StudioRegistry:
             "harness": self.config.harness.model_dump(),
             "rubric": self.config.rubric.model_dump(),
             "loop": self.config.loop.model_dump(),
+            "sandbox": self.config.sandbox.model_dump(),
         }
         self._save_state()
 

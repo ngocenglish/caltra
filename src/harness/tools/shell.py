@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -75,6 +76,35 @@ def validate_shell_command(command: str, sandbox_cfg: SandboxConfig) -> None:
         )
 
 
+def is_docker_available() -> bool:
+    """Return True if the Docker CLI is installed on PATH."""
+    return shutil.which("docker") is not None
+
+
+def build_docker_command(
+    command: str, workspace_root: Path, sandbox_cfg: SandboxConfig
+) -> list[str]:
+    """Construct an isolated `docker run --rm` command mounting workspace_root."""
+    args = [
+        "docker",
+        "run",
+        "--rm",
+        "--init",
+        "-w",
+        "/workspace",
+        "-v",
+        f"{workspace_root.resolve()}:/workspace",
+        "--memory",
+        sandbox_cfg.docker_memory_limit,
+        "--cpus",
+        sandbox_cfg.docker_cpu_limit,
+    ]
+    if sandbox_cfg.docker_network_disabled:
+        args.append("--network=none")
+    args.extend([sandbox_cfg.docker_image, "sh", "-lc", command])
+    return args
+
+
 async def execute_guarded_command(
     command: str,
     workspace_root: Path,
@@ -86,24 +116,52 @@ async def execute_guarded_command(
     timeout = timeout_override or sandbox_cfg.command_timeout_sec
     child_env = build_scrubbed_env(sandbox_cfg)
 
-    def _run_sync() -> tuple[int, str]:
-        completed = subprocess.run(
-            command,
-            cwd=str(workspace_root.resolve()),
-            env=child_env,
-            shell=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        combined = ""
-        if completed.stdout:
-            combined += completed.stdout
-        if completed.stderr:
-            combined += ("\n" if combined else "") + f"[stderr]\n{completed.stderr}"
-        return completed.returncode, combined.strip() or "(no output)"
+    use_docker = bool(sandbox_cfg.use_docker_sandbox)
+    if use_docker:
+        if not is_docker_available():
+            raise SandboxViolationError(
+                "Docker Sandbox đang bật nhưng chưa tìm thấy lệnh `docker` trên PATH."
+            )
+        docker_cmd = build_docker_command(command, workspace_root, sandbox_cfg)
+
+        def _run_sync() -> tuple[int, str]:
+            completed = subprocess.run(
+                docker_cmd,
+                cwd=str(workspace_root.resolve()),
+                env=child_env,
+                shell=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            combined = ""
+            if completed.stdout:
+                combined += completed.stdout
+            if completed.stderr:
+                combined += ("\n" if combined else "") + f"[stderr]\n{completed.stderr}"
+            return completed.returncode, combined.strip() or "(no output)"
+    else:
+
+        def _run_sync() -> tuple[int, str]:
+            completed = subprocess.run(
+                command,
+                cwd=str(workspace_root.resolve()),
+                env=child_env,
+                shell=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            combined = ""
+            if completed.stdout:
+                combined += completed.stdout
+            if completed.stderr:
+                combined += ("\n" if combined else "") + f"[stderr]\n{completed.stderr}"
+            return completed.returncode, combined.strip() or "(no output)"
 
     try:
         return await asyncio.to_thread(_run_sync)

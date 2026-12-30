@@ -3,6 +3,8 @@
 const state = {
   appRoot: "",
   activeWorkspaceId: null,
+  activeThreadId: null,
+  threads: [],
   workspaces: [],
   settings: null,
   snapshot: null,
@@ -13,6 +15,7 @@ const state = {
   plugins: [],
   termHistory: [],
   termHistoryIdx: -1,
+  termWs: null,
   running: false,
   eventSource: null,
   events: [],
@@ -150,6 +153,7 @@ async function init() {
   await loadSkills();
   if (state.activeWorkspaceId) {
     await refreshSnapshot();
+    await loadThreads();
   }
   await replayExistingEvents();
   if (!state.events.length && state.activeWorkspaceId) {
@@ -159,10 +163,104 @@ async function init() {
   connectSSE();
 }
 
+async function loadThreads(query = "") {
+  if (!state.activeWorkspaceId) return;
+  try {
+    const data = await api(
+      `/api/workspaces/${state.activeWorkspaceId}/threads?q=${encodeURIComponent(query)}`
+    );
+    state.threads = data.threads || [];
+    if (!state.activeThreadId && state.threads.length) {
+      state.activeThreadId = state.threads[0].id;
+    }
+    renderThreads();
+  } catch {
+    /* ignore */
+  }
+}
+
+function renderThreads() {
+  const host = $("#thread-list");
+  if (!host) return;
+  if (!state.threads.length) {
+    host.innerHTML = `<div class="empty-note" style="padding:4px 2px">Chưa có cuộc trò chuyện.</div>`;
+    return;
+  }
+  host.innerHTML = state.threads
+    .map(
+      (t) => `
+      <div class="thread-item ${t.id === state.activeThreadId ? "active" : ""}" data-thread-id="${esc(t.id)}" role="option" aria-selected="${t.id === state.activeThreadId}">
+        <span class="thread-title" title="${esc(t.title)}">${esc(t.title)}</span>
+        <button type="button" class="thread-del" data-del-thread="${esc(t.id)}" title="Xoá hội thoại">✕</button>
+      </div>`
+    )
+    .join("");
+}
+
+async function selectThread(tid) {
+  if (!state.activeWorkspaceId || !tid) return;
+  state.activeThreadId = tid;
+  renderThreads();
+  try {
+    const data = await api(`/api/workspaces/${state.activeWorkspaceId}/threads/${encodeURIComponent(tid)}`);
+    state.events = data.events || [];
+    renderAllEvents();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function createNewThread() {
+  if (!state.activeWorkspaceId) return;
+  try {
+    const res = await api(`/api/workspaces/${state.activeWorkspaceId}/threads`, {
+      method: "POST",
+      body: JSON.stringify({ title: "Cuộc trò chuyện mới" }),
+    });
+    state.activeThreadId = res.thread?.id || null;
+    state.events = [];
+    renderAllEvents();
+    await loadThreads($("#thread-search")?.value || "");
+    switchView("studio");
+    $("#composer-input").focus();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function rewindTurn(turnIndex = null) {
+  if (!state.activeWorkspaceId || !state.activeThreadId) {
+    toast("Chưa có lượt chat nào để hoàn tác.");
+    return;
+  }
+  if (state.running) {
+    toast("Không thể hoàn tác khi tác vụ đang chạy.");
+    return;
+  }
+  try {
+    const res = await api(
+      `/api/workspaces/${state.activeWorkspaceId}/threads/${encodeURIComponent(state.activeThreadId)}/rewind`,
+      {
+        method: "POST",
+        body: JSON.stringify({ turn_index: turnIndex }),
+      }
+    );
+    state.events = res.events || [];
+    renderAllEvents();
+    await refreshSnapshot();
+    await loadThreads($("#thread-search")?.value || "");
+    const count = (res.restored_files || []).length;
+    toast(`Đã hoàn tác về trước lượt #${res.rewound_to_turn} (${count} tệp được khôi phục).`);
+  } catch (err) {
+    toast(err.message, 3500);
+  }
+}
+
 async function loadWorkspaceChat() {
   if (!state.activeWorkspaceId) return;
   try {
     const data = await api(`/api/workspaces/${state.activeWorkspaceId}/chat`);
+    if (data.thread_id) state.activeThreadId = data.thread_id;
     if (Array.isArray(data.events) && data.events.length > 0) {
       state.events = data.events;
       renderAllEvents();
@@ -170,6 +268,7 @@ async function loadWorkspaceChat() {
       state.events = [];
       renderAllEvents();
     }
+    renderThreads();
   } catch {
     /* ignore */
   }
@@ -331,10 +430,79 @@ function renderDiff(diff) {
     .join("");
 }
 
+function ansiToHtml(raw) {
+  let s = esc(raw);
+  s = s.replace(/\x1b\[1m/g, '<span class="ansi-bold">');
+  s = s.replace(/\x1b\[31m/g, '<span class="ansi-red">');
+  s = s.replace(/\x1b\[32m/g, '<span class="ansi-green">');
+  s = s.replace(/\x1b\[33m/g, '<span class="ansi-yellow">');
+  s = s.replace(/\x1b\[34m/g, '<span class="ansi-blue">');
+  s = s.replace(/\x1b\[0m/g, "</span>");
+  s = s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+  return s;
+}
+
+function connectTerminalWs() {
+  if (!state.activeWorkspaceId) return;
+  if (state.termWs) {
+    try {
+      state.termWs.close();
+    } catch {
+      /* ignore */
+    }
+    state.termWs = null;
+  }
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${location.host}/ws/workspaces/${encodeURIComponent(state.activeWorkspaceId)}/terminal`;
+  const dot = $("#term-ws-status");
+  try {
+    const ws = new WebSocket(wsUrl);
+    state.termWs = ws;
+    ws.onopen = () => {
+      dot?.classList.remove("warn", "offline");
+      dot?.classList.add("online");
+    };
+    ws.onmessage = (evt) => {
+      const msg = JSON.parse(evt.data);
+      const out = $("#term-output");
+      if (!out) return;
+      if (msg.type === "ready") {
+        if ($("#term-cwd") && msg.cwd) $("#term-cwd").textContent = msg.cwd;
+      } else if (msg.type === "output") {
+        const lineEl = document.createElement("div");
+        lineEl.className = "term-entry-out";
+        lineEl.innerHTML = ansiToHtml(msg.data || "");
+        out.appendChild(lineEl);
+        out.scrollTop = out.scrollHeight;
+      }
+    };
+    ws.onclose = () => {
+      dot?.classList.remove("online");
+      dot?.classList.add("warn");
+      if (state.termWs === ws) state.termWs = null;
+    };
+  } catch {
+    dot?.classList.remove("online");
+    dot?.classList.add("warn");
+  }
+}
+
 async function execTerminal(rawCmd) {
   const cmd = String(rawCmd || "").trim();
   if (!cmd || !state.activeWorkspaceId) return;
   const out = $("#term-output");
+  if (state.termWs && state.termWs.readyState === WebSocket.OPEN) {
+    const hdr = document.createElement("div");
+    hdr.className = "term-entry-cmd";
+    hdr.textContent = `$ ${cmd}`;
+    out.appendChild(hdr);
+    out.scrollTop = out.scrollHeight;
+    state.termWs.send(JSON.stringify({ type: "input", command: cmd }));
+    state.termHistory.push(cmd);
+    state.termHistoryIdx = state.termHistory.length;
+    setTimeout(refreshDiff, 350);
+    return;
+  }
   try {
     const res = await api(`/api/workspaces/${state.activeWorkspaceId}/terminal/exec`, {
       method: "POST",
@@ -490,7 +658,11 @@ function handleIncomingEvent(envelope) {
     }
   } else if (event === "run_complete") {
     setRunningState(false, null);
+    if (data.thread_id) state.activeThreadId = data.thread_id;
     refreshSnapshot();
+    if (data.mode === "chat") loadThreads($("#thread-search")?.value || "");
+  } else if (event === "thinking_delta") {
+    return;
   } else if (event === "phase_complete" || event === "sprint_passed" || event === "sprint_rejected" || event === "tool_call") {
     if (event === "tool_call") {
       if ($("#ipane-diff")?.classList.contains("active")) refreshDiff();
@@ -603,7 +775,10 @@ function appendEventNode(envelope) {
       .filter((a) => !a.media_type?.startsWith("image/"))
       .map((a) => `<span class="badge neutral">${esc(a.name)}</span>`)
       .join(" ");
-    el.innerHTML = `<div class="chat-bubble">${esc(data.text || "(đính kèm tệp)")}${imgs ? `<div class="chat-attach-gallery">${imgs}</div>` : ""}${docs ? `<div class="chat-attach-gallery">${docs}</div>` : ""}</div>`;
+    const rewindBtn = data.turn_index
+      ? `<button type="button" class="rewind-btn" data-rewind-turn="${esc(data.turn_index)}" title="Hoàn tác hội thoại và tệp về trước lượt #${esc(data.turn_index)}">↺ Hoàn tác lượt #${esc(data.turn_index)}</button>`
+      : "";
+    el.innerHTML = `<div class="chat-bubble">${esc(data.text || "(đính kèm tệp)")}${imgs ? `<div class="chat-attach-gallery">${imgs}</div>` : ""}${docs ? `<div class="chat-attach-gallery">${docs}</div>` : ""}</div>${rewindBtn ? `<div class="chat-user-foot">${rewindBtn}</div>` : ""}`;
   } else if (event === "assistant_reply") {
     el.className = "chat-turn is-assistant";
     el.innerHTML = `<div class="chat-bubble md-content">${renderMarkdown(data.text || "")}</div><div class="chat-meta">${Number(data.tokens_used || 0).toLocaleString()} tokens · ${esc(data.turns || 1)} lượt tool</div>`;
@@ -887,8 +1062,18 @@ function openSettingsModal() {
   $("#tog-negotiate").checked = Boolean(s.harness?.negotiate_sprint_contracts);
   $("#tog-routing").checked = Boolean(s.harness?.enable_complexity_routing);
   $("#tog-browser").checked = Boolean(s.harness?.enable_browser_qa_tools);
+  if ($("#tog-web-tools")) $("#tog-web-tools").checked = s.harness?.enable_web_tools !== false;
   $("#tog-rules").checked = Boolean(s.harness?.load_project_rules_md);
   $("#tog-git").checked = Boolean(s.harness?.auto_git_commit);
+
+  if ($("#tog-docker-sandbox")) {
+    $("#tog-docker-sandbox").checked = Boolean(s.sandbox?.use_docker_sandbox);
+    $("#tog-docker-net-off").checked = s.sandbox?.docker_network_disabled !== false;
+    $("#docker-image-input").value = s.sandbox?.docker_image || "python:3.12-slim";
+    $("#docker-avail-note").textContent = s.sandbox?.docker_available
+      ? "(Docker sẵn sàng)"
+      : "(Chưa thấy lệnh docker)";
+  }
 
   $("#rub-weighted").value = s.rubric?.weighted_pass_threshold ?? 7.5;
   $("#rub-func").value = s.rubric?.min_functional_correctness ?? 7.0;
@@ -1043,10 +1228,15 @@ async function triggerRun(modeOverride = null, goalOverride = null) {
   let goal = goalOverride !== null ? goalOverride : $("#composer-input").value.trim();
 
   // Support slash commands typed directly at the start of composer input
-  const cmdMatch = goal.match(/^\/(chat|run|plan|bootstrap|step|evaluate)\b\s*(.*)/i);
+  const cmdMatch = goal.match(/^\/(chat|rewind|run|plan|bootstrap|step|evaluate)\b\s*(.*)/i);
   if (cmdMatch) {
     mode = cmdMatch[1].toLowerCase();
     goal = cmdMatch[2].trim();
+  }
+  if (mode === "rewind") {
+    $("#composer-input").value = "";
+    await rewindTurn(goal ? Number(goal) : null);
+    return;
   }
 
   const attachmentsPayload = state.attachments.slice();
@@ -1057,6 +1247,7 @@ async function triggerRun(modeOverride = null, goalOverride = null) {
       method: "POST",
       body: JSON.stringify({
         workspace_id: state.activeWorkspaceId,
+        thread_id: state.activeThreadId,
         mode,
         goal,
         parallel: Number($("#opt-parallel").value),
@@ -1092,18 +1283,34 @@ function bindEvents() {
   $("#btn-close-sidebar").addEventListener("click", () => $("#app-shell").classList.remove("sidebar-open"));
   $("#btn-toggle-theme").addEventListener("click", toggleTheme);
   $("#btn-new-session").addEventListener("click", async () => {
-    if (!state.running) {
-      const qs = state.activeWorkspaceId
-        ? `?workspace_id=${encodeURIComponent(state.activeWorkspaceId)}&clear_chat=true`
-        : "?clear_chat=true";
-      await api(`/api/runs/clear${qs}`, { method: "POST" }).catch(() => {});
-      state.events = [];
-      state.attachments = [];
-      renderAttachments();
-      renderAllEvents();
+    if (!state.running) await createNewThread();
+  });
+  $("#btn-new-thread")?.addEventListener("click", async () => {
+    if (!state.running) await createNewThread();
+  });
+  let threadSearchTimer;
+  $("#thread-search")?.addEventListener("input", (e) => {
+    clearTimeout(threadSearchTimer);
+    threadSearchTimer = setTimeout(() => loadThreads(e.target.value), 160);
+  });
+  $("#thread-list")?.addEventListener("click", async (e) => {
+    const delBtn = e.target.closest("[data-del-thread]");
+    if (delBtn) {
+      e.stopPropagation();
+      const tid = delBtn.dataset.delThread;
+      await api(`/api/workspaces/${state.activeWorkspaceId}/threads/${encodeURIComponent(tid)}`, {
+        method: "DELETE",
+      });
+      if (state.activeThreadId === tid) {
+        state.activeThreadId = null;
+        state.events = [];
+        renderAllEvents();
+      }
+      await loadThreads($("#thread-search")?.value || "");
+      return;
     }
-    switchView("studio");
-    $("#composer-input").focus();
+    const item = e.target.closest("[data-thread-id]");
+    if (item && !state.running) await selectThread(item.dataset.threadId);
   });
   $("#hero-ws-chip").addEventListener("click", () => {
     $("#ws-form-error").classList.add("hidden");
@@ -1129,12 +1336,20 @@ function bindEvents() {
       });
       $$(".ipane").forEach((p) => p.classList.toggle("active", p.id === `ipane-${tab.dataset.itab}`));
       if (tab.dataset.itab === "diff") refreshDiff();
-      if (tab.dataset.itab === "terminal") $("#term-input")?.focus();
+      if (tab.dataset.itab === "terminal") {
+        if (!state.termWs || state.termWs.readyState !== WebSocket.OPEN) connectTerminalWs();
+        $("#term-input")?.focus();
+      }
     });
   });
 
-  // Timeline interactive approval, question & copy code buttons
+  // Timeline interactive approval, question, rewind & copy code buttons
   $("#timeline-feed").addEventListener("click", async (e) => {
+    const rewindBtn = e.target.closest("[data-rewind-turn]");
+    if (rewindBtn) {
+      await rewindTurn(Number(rewindBtn.dataset.rewindTurn));
+      return;
+    }
     const copyBtn = e.target.closest("[data-copy-code]");
     if (copyBtn) {
       const codeEl = copyBtn.closest(".md-code-block")?.querySelector("pre code");
@@ -1202,6 +1417,14 @@ function bindEvents() {
 
   // Diff & Terminal controls
   $("#btn-refresh-diff")?.addEventListener("click", refreshDiff);
+  $("#btn-term-reset")?.addEventListener("click", () => {
+    $("#term-output").innerHTML = "";
+    if (state.termWs && state.termWs.readyState === WebSocket.OPEN) {
+      state.termWs.send(JSON.stringify({ type: "reset" }));
+    } else {
+      connectTerminalWs();
+    }
+  });
   $("#term-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const inp = $("#term-input");
@@ -1345,9 +1568,14 @@ function bindEvents() {
       body: JSON.stringify({ set_active: true }),
     });
     state.activeWorkspaceId = item.dataset.wsId;
+    state.activeThreadId = null;
     renderWorkspaces();
     await refreshSnapshot();
-    if (!state.running) await loadWorkspaceChat();
+    if (!state.running) {
+      await loadThreads();
+      await loadWorkspaceChat();
+    }
+    if ($("#ipane-terminal")?.classList.contains("active")) connectTerminalWs();
   });
 
   // Add workspace modal
@@ -1471,8 +1699,14 @@ function bindEvents() {
             negotiate_sprint_contracts: $("#tog-negotiate").checked,
             enable_complexity_routing: $("#tog-routing").checked,
             enable_browser_qa_tools: $("#tog-browser").checked,
+            enable_web_tools: $("#tog-web-tools") ? $("#tog-web-tools").checked : true,
             load_project_rules_md: $("#tog-rules").checked,
             auto_git_commit: $("#tog-git").checked,
+          },
+          sandbox: {
+            use_docker_sandbox: $("#tog-docker-sandbox") ? $("#tog-docker-sandbox").checked : false,
+            docker_network_disabled: $("#tog-docker-net-off") ? $("#tog-docker-net-off").checked : true,
+            docker_image: $("#docker-image-input")?.value.trim() || "python:3.12-slim",
           },
           rubric: {
             weighted_pass_threshold: Number($("#rub-weighted").value),
@@ -1534,12 +1768,15 @@ function bindEvents() {
     await api("/api/runs/stop", { method: "POST" });
   });
   $("#btn-clear-timeline").addEventListener("click", async () => {
-    const qs = state.activeWorkspaceId
-      ? `?workspace_id=${encodeURIComponent(state.activeWorkspaceId)}&clear_chat=true`
-      : "?clear_chat=true";
-    await api(`/api/runs/clear${qs}`, { method: "POST" });
+    const qsParts = [];
+    if (state.activeWorkspaceId) qsParts.push(`workspace_id=${encodeURIComponent(state.activeWorkspaceId)}`);
+    if (state.activeThreadId) qsParts.push(`thread_id=${encodeURIComponent(state.activeThreadId)}`);
+    qsParts.push("clear_chat=true");
+    await api(`/api/runs/clear?${qsParts.join("&")}`, { method: "POST" });
+    state.activeThreadId = null;
     state.events = [];
     renderAllEvents();
+    await loadThreads();
   });
 
   // Welcome quick cards

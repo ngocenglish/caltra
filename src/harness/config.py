@@ -58,6 +58,11 @@ class SandboxConfig(BaseModel):
     )
     command_timeout_sec: int = 45
     max_background_servers: int = 2
+    use_docker_sandbox: bool = False
+    docker_image: str = "python:3.12-slim"
+    docker_network_disabled: bool = True
+    docker_memory_limit: str = "1g"
+    docker_cpu_limit: str = "2.0"
     blocked_patterns: list[str] = Field(
         default_factory=lambda: [
             "rm -rf /",
@@ -146,6 +151,7 @@ class HarnessSettings(BaseModel):
     evaluator_voting_judges: int = 1  # Set >=2 (e.g. 3) for Parallel Voting QA panel
     parallel_worktree_workers: int = 1  # Set >=2 to execute independent features concurrently in Git Worktrees
     enable_browser_qa_tools: bool = True
+    enable_web_tools: bool = True
     load_project_rules_md: bool = True  # Auto-load HARNESS.md / CLAUDE.md / .harness/rules/*.md
 
     # Legacy alias kept compatible alongside granular rubric_thresholds

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -31,6 +31,7 @@ from harness.config import HarnessConfig
 from harness.core.approvals import ApprovalGate, PermissionMode
 from harness.core.hooks import HookEngine
 from harness.llm.factory import create_provider
+from harness.memory.chat_db import ChatThreadStore, capture_workspace_snapshot
 from harness.memory.git_ops import GitCheckpointManager
 from harness.memory.project_rules import load_project_rules
 from harness.memory.store import OutOfContextMemory
@@ -46,8 +47,9 @@ from harness.session.events import (
 from harness.tools.base import SandboxViolationError, resolve_jailed_path
 from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry, _normalize_base_url
+from harness.web.terminal_ws import PersistentShellSession
 
-APP_VERSION = "0.4.4"
+APP_VERSION = "0.5.0"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 
@@ -61,6 +63,7 @@ class AttachmentPayload(BaseModel):
 
 class RunStartRequest(BaseModel):
     workspace_id: str | None = None
+    thread_id: str | None = None
     mode: str = "chat"  # chat | run | plan | bootstrap | step | evaluate
     goal: str = ""
     feature_id: str | None = None
@@ -68,6 +71,14 @@ class RunStartRequest(BaseModel):
     judges: int | None = None
     attachments: list[AttachmentPayload] = Field(default_factory=list)
     permission_mode: str | None = None
+
+
+class ThreadCreateRequest(BaseModel):
+    title: str = "Cuộc trò chuyện mới"
+
+
+class ThreadRewindRequest(BaseModel):
+    turn_index: int | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -126,7 +137,7 @@ class LiveRunHub:
         self.active_workspace_id: str | None = None
         self.events_history: list[dict[str, Any]] = []
         self.approval_gate: ApprovalGate | None = None
-        self.chat_histories: dict[str, list[ChatMessage]] = {}
+        self.chat_histories: dict[tuple[str, str], list[ChatMessage]] = {}
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._task: asyncio.Task[None] | None = None
         self._seq: int = 0
@@ -549,38 +560,128 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
     async def get_run_events() -> dict[str, Any]:
         return {"status": hub.status_dict(), "events": hub.events_history[-250:]}
 
+    @app.get("/api/workspaces/{workspace_id}/threads")
+    async def list_workspace_threads(
+        workspace_id: str, q: str = Query(default="")
+    ) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        store = ChatThreadStore(ws.resolved_path)
+        return {"threads": store.list_threads(query=q)}
+
+    @app.post("/api/workspaces/{workspace_id}/threads")
+    async def create_workspace_thread(
+        workspace_id: str, req: ThreadCreateRequest
+    ) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        store = ChatThreadStore(ws.resolved_path)
+        thread = store.create_thread(title=req.title)
+        return {"thread": thread}
+
+    @app.get("/api/workspaces/{workspace_id}/threads/{thread_id}")
+    async def get_workspace_thread(workspace_id: str, thread_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        store = ChatThreadStore(ws.resolved_path)
+        data = store.get_thread(thread_id)
+        if data is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện.")
+        hub.chat_histories[(workspace_id, thread_id)] = data["messages"]
+        return {
+            "workspace_id": workspace_id,
+            "thread": data["thread"],
+            "events": data["events"],
+            "turns": data["turns"],
+            "message_count": len(data["messages"]),
+        }
+
+    @app.delete("/api/workspaces/{workspace_id}/threads/{thread_id}")
+    async def delete_workspace_thread(workspace_id: str, thread_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        store = ChatThreadStore(ws.resolved_path)
+        deleted = store.delete_thread(thread_id)
+        hub.chat_histories.pop((workspace_id, thread_id), None)
+        return {"ok": True, "deleted": deleted}
+
+    @app.post("/api/workspaces/{workspace_id}/threads/{thread_id}/rewind")
+    async def rewind_workspace_thread(
+        workspace_id: str, thread_id: str, req: ThreadRewindRequest
+    ) -> dict[str, Any]:
+        if hub.running:
+            raise HTTPException(status_code=409, detail="Không thể hoàn tác khi tác vụ đang chạy.")
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        store = ChatThreadStore(ws.resolved_path)
+        try:
+            rewound = store.rewind_thread(thread_id, req.turn_index)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        hub.chat_histories[(workspace_id, thread_id)] = rewound["messages"]
+        hub.clear_history()
+        return {
+            "ok": True,
+            "thread_id": thread_id,
+            "rewound_to_turn": rewound["rewound_to_turn"],
+            "restored_files": rewound["restored_files"],
+            "events": rewound["events"],
+            "turns": rewound["turns"],
+        }
+
     @app.get("/api/workspaces/{workspace_id}/chat")
     async def get_workspace_chat(workspace_id: str) -> dict[str, Any]:
         ws = registry.get_workspace(workspace_id)
         if ws is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
-        msgs, ui_events = _load_chat_store(ws.resolved_path)
-        if workspace_id not in hub.chat_histories and msgs:
-            hub.chat_histories[workspace_id] = msgs
+        store = ChatThreadStore(ws.resolved_path)
+        threads = store.list_threads()
+        if not threads:
+            return {"workspace_id": workspace_id, "thread_id": None, "events": [], "turns": [], "message_count": 0}
+        tid = threads[0]["id"]
+        data = store.get_thread(tid) or {"messages": [], "events": [], "turns": []}
+        if data["messages"]:
+            hub.chat_histories[(workspace_id, tid)] = data["messages"]
         return {
             "workspace_id": workspace_id,
-            "events": ui_events,
-            "message_count": len(msgs),
+            "thread_id": tid,
+            "events": data["events"],
+            "turns": data["turns"],
+            "message_count": len(data["messages"]),
         }
 
     @app.post("/api/runs/clear")
     async def clear_run_events(
         workspace_id: str | None = Query(default=None),
+        thread_id: str | None = Query(default=None),
         clear_chat: bool = Query(default=False),
     ) -> dict[str, Any]:
         if hub.running:
             raise HTTPException(status_code=409, detail="Không thể xoá log khi đang chạy.")
         hub.clear_history()
         if clear_chat:
+            targets: list[Any] = []
             if workspace_id:
-                hub.chat_histories.pop(workspace_id, None)
                 ws = registry.get_workspace(workspace_id)
                 if ws is not None:
-                    _clear_chat_store(ws.resolved_path)
+                    targets.append(ws)
             else:
-                hub.chat_histories.clear()
-                for entry in registry.state.workspaces:
-                    _clear_chat_store(entry.resolved_path)
+                targets = list(registry.state.workspaces)
+            for ws_entry in targets:
+                store = ChatThreadStore(ws_entry.resolved_path)
+                if thread_id:
+                    store.delete_thread(thread_id)
+                    hub.chat_histories.pop((ws_entry.id, thread_id), None)
+                else:
+                    for t in store.list_threads():
+                        store.delete_thread(t["id"])
+                        hub.chat_histories.pop((ws_entry.id, t["id"]), None)
+                _clear_chat_store(ws_entry.resolved_path)
         return {"ok": True}
 
     @app.post("/api/runs/stop")
@@ -682,15 +783,32 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                     screenshots_dir = ws.resolved_path / ".harness" / "screenshots"
                     hook_engine = HookEngine(ws.resolved_path, cfg.hooks, cfg.sandbox)
 
-                    prior_msgs, prior_ui_events = _load_chat_store(ws.resolved_path)
-                    if ws.id not in hub.chat_histories and prior_msgs:
-                        hub.chat_histories[ws.id] = prior_msgs
+                    store = ChatThreadStore(ws.resolved_path)
+                    tid = req.thread_id
+                    thread_data = store.get_thread(tid) if tid else None
+                    if thread_data is None:
+                        existing_threads = store.list_threads()
+                        if tid is None and existing_threads:
+                            tid = existing_threads[0]["id"]
+                            thread_data = store.get_thread(tid)
+                        else:
+                            created = store.create_thread(title=goal_text[:64] or "Cuộc trò chuyện mới")
+                            tid = created["id"]
+                            thread_data = store.get_thread(tid)
+                    assert tid is not None
+                    prior_msgs = hub.chat_histories.get((ws.id, tid))
+                    if prior_msgs is None and thread_data is not None:
+                        prior_msgs = thread_data["messages"]
+                    next_turn_idx = len(thread_data["turns"]) + 1 if thread_data else 1
+                    pre_snapshot = capture_workspace_snapshot(ws.resolved_path)
 
                     turn_start_idx = len(hub.events_history)
                     hub.publish(
                         "user_turn",
                         {
                             "workspace_id": ws.id,
+                            "thread_id": tid,
+                            "turn_index": next_turn_idx,
                             "text": goal_text,
                             "attachments": [
                                 {
@@ -702,10 +820,15 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                             ],
                         },
                     )
+
+                    def _on_chat_event(evt: str, data: dict[str, Any]) -> None:
+                        is_delta = evt in ("assistant_delta", "thinking_delta")
+                        hub.publish(evt, data, store=not is_delta)
+
                     updated_history, result = await run_interactive_chat_turn(
                         message=goal_text,
                         attachments=attachments,
-                        conversation_history=hub.chat_histories.get(ws.id),
+                        conversation_history=prior_msgs,
                         workspace_root=ws.resolved_path,
                         provider=provider,
                         cfg=cfg,
@@ -714,26 +837,16 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         hook_engine=hook_engine,
                         approval_gate=gate,
                         disabled_plugins=disabled_plugins,
-                        on_event=lambda evt, data: hub.publish(evt, data),
+                        on_event=_on_chat_event,
                     )
-                    hub.chat_histories[ws.id] = updated_history
+                    hub.chat_histories[(ws.id, tid)] = updated_history
 
                     reply_text = result.final_text or ""
-                    if reply_text:
-                        chunk_size = 24
-                        for idx in range(0, len(reply_text), chunk_size):
-                            hub.publish(
-                                "assistant_delta",
-                                {"workspace_id": ws.id, "delta": reply_text[idx : idx + chunk_size]},
-                                store=False,
-                            )
-                            if hub._subscribers:
-                                await asyncio.sleep(0.008)
-
                     usage_obj = TokenUsage(
                         input_tokens=result.total_input_tokens,
                         output_tokens=result.total_output_tokens,
                         thinking_tokens=result.total_thinking_tokens,
+                        cached_input_tokens=result.total_cached_input_tokens,
                     )
                     total_tokens = (
                         result.total_input_tokens
@@ -750,6 +863,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                             input_tokens=result.total_input_tokens,
                             output_tokens=result.total_output_tokens,
                             thinking_tokens=result.total_thinking_tokens,
+                            cached_input_tokens=result.total_cached_input_tokens,
                             compactions=result.compactions_performed,
                             estimated_cost_usd=cost,
                             turns=result.turns_used,
@@ -759,8 +873,11 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         "assistant_reply",
                         {
                             "workspace_id": ws.id,
+                            "thread_id": tid,
+                            "turn_index": next_turn_idx,
                             "text": reply_text,
                             "tokens_used": total_tokens,
+                            "cached_tokens": result.total_cached_input_tokens,
                             "turns": result.turns_used,
                         },
                     )
@@ -768,6 +885,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         "run_complete",
                         {
                             "mode": "chat",
+                            "thread_id": tid,
                             "total_tokens_used": total_tokens,
                             "estimated_cost_usd": cost,
                             "turns": result.turns_used,
@@ -779,7 +897,14 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         for e in hub.events_history[turn_start_idx:]
                         if e.get("event") not in ("run_started", "run_complete")
                     ]
-                    _save_chat_store(ws.resolved_path, updated_history, [*prior_ui_events, *new_turn_events])
+                    store.append_turn(
+                        tid,
+                        user_text=goal_text,
+                        assistant_text=reply_text,
+                        messages=updated_history,
+                        ui_events=new_turn_events,
+                        pre_snapshot=pre_snapshot,
+                    )
                     return
 
                 orch = HarnessOrchestrator(
@@ -951,6 +1076,40 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         if not deleted:
             raise HTTPException(status_code=404, detail="Không tìm thấy plugin tùy chỉnh để xóa.")
         return {"ok": True, "deleted": plugin_id}
+
+    @app.websocket("/ws/workspaces/{workspace_id}/terminal")
+    async def ws_workspace_terminal(websocket: WebSocket, workspace_id: str) -> None:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            await websocket.close(code=4404)
+            return
+        await websocket.accept()
+
+        async def _send_out(chunk: str) -> None:
+            await websocket.send_json({"type": "output", "data": chunk})
+
+        session = PersistentShellSession(
+            ws.resolved_path, registry.config.sandbox, on_output=_send_out
+        )
+        try:
+            await session.start()
+            await websocket.send_json({"type": "ready", "cwd": str(ws.resolved_path)})
+            while True:
+                msg = await websocket.receive_json()
+                mtype = str(msg.get("type") or "input")
+                if mtype == "reset":
+                    await session.close()
+                    session = PersistentShellSession(
+                        ws.resolved_path, registry.config.sandbox, on_output=_send_out
+                    )
+                    await session.start()
+                    await websocket.send_json({"type": "ready", "cwd": str(ws.resolved_path)})
+                elif mtype == "input":
+                    await session.send_command(str(msg.get("command") or ""))
+        except WebSocketDisconnect:
+            pass
+        finally:
+            await session.close()
 
     @app.get("/api/runs/stream")
     async def stream_events() -> StreamingResponse:
@@ -1243,6 +1402,7 @@ def _is_newer_version(latest: str, current: str) -> bool:
 def _slash_commands_catalog() -> list[dict[str, str]]:
     return [
         {"cmd": "/chat", "label": "Chat tương tác nhiều lượt (đính kèm ảnh/tệp, phê duyệt tool)", "mode": "chat"},
+        {"cmd": "/rewind", "label": "Hoàn tác lượt chat gần nhất (khôi phục cả code & hội thoại)", "mode": "rewind"},
         {"cmd": "/run", "label": "Chạy tự động toàn bộ Pipeline", "mode": "run"},
         {"cmd": "/plan", "label": "Chỉ lập kế hoạch (Planner -> spec.md & feature_list.json)", "mode": "plan"},
         {"cmd": "/bootstrap", "label": "Khởi tạo khung dự án (Initializer)", "mode": "bootstrap"},

@@ -152,7 +152,7 @@ def test_web_diff_terminal_and_plugins_endpoints(tmp_path: Path, monkeypatch) ->
     client = TestClient(app)
 
     state = client.get("/api/state").json()
-    assert state["version"].startswith("0.4.")
+    assert state["version"] >= "0.4.0"
     assert any(c["mode"] == "chat" for c in state["slash_commands"])
 
     ws_id = client.post("/api/workspaces", json={"path": str(project), "name": "GitProj"}).json()["id"]

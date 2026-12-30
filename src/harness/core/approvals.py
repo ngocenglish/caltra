@@ -15,13 +15,18 @@ from typing import Any, Literal
 
 PermissionMode = Literal["auto", "ask_dangerous", "ask_all"]
 
-DANGEROUS_TOOLS = frozenset({"run_command", "write_file", "edit_file", "start_dev_server"})
+DANGEROUS_TOOLS = frozenset(
+    {"run_command", "write_file", "edit_file", "start_dev_server", "github_create_pr"}
+)
 
 SAFE_EXEMPT_TOOLS = frozenset(
     {
         "read_file",
         "list_dir",
         "search_files",
+        "find_symbol",
+        "run_diagnostics",
+        "github_pr_status",
         "ask_user",
         "submit_plan",
         "submit_initialization",

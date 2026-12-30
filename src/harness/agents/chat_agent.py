@@ -27,9 +27,12 @@ from harness.plugins.manager import PluginManager
 from harness.schemas import Attachment, ChatMessage
 from harness.tools.base import ToolRegistry
 from harness.tools.browser import register_browser_qa_tools
+from harness.tools.code_intel import register_code_intel_tools
 from harness.tools.filesystem import register_filesystem_tools
+from harness.tools.github_tools import register_github_tools
 from harness.tools.shell import DevServerManager, register_execution_tools
 from harness.tools.subagent import register_subagent_tool
+from harness.tools.web_tools import register_web_tools
 
 INTERACTIVE_CHAT_SYSTEM_PROMPT = """ROLE: INTERACTIVE CHAT AGENT
 You are Caltra, an interactive software engineering assistant working directly inside the user's workspace.
@@ -80,6 +83,10 @@ async def run_interactive_chat_turn(
         verification_timeout_sec=cfg.harness.verification_timeout_sec,
         dev_server_manager=dev_servers,
     )
+    register_code_intel_tools(registry, workspace_root, cfg.sandbox)
+    register_github_tools(registry, workspace_root, cfg.sandbox)
+    if cfg.harness.enable_web_tools:
+        register_web_tools(registry)
     if cfg.harness.enable_browser_qa_tools:
         register_browser_qa_tools(registry, screenshots_dir)
     register_subagent_tool(

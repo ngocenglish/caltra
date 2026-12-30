@@ -37,6 +37,15 @@
         <div class="workspace-list" id="workspace-list" role="listbox" aria-label="Danh sách workspace"></div>
       </div>
 
+      <div class="sidebar-section">
+        <div class="section-head">
+          <span>Hội thoại</span>
+          <button class="text-action" id="btn-new-thread" title="Tạo cuộc trò chuyện mới">+ Mới</button>
+        </div>
+        <input type="search" class="thread-search-input" id="thread-search" placeholder="Tìm lịch sử chat..." aria-label="Tìm kiếm cuộc trò chuyện" />
+        <div class="thread-list" id="thread-list" role="listbox" aria-label="Danh sách hội thoại"></div>
+      </div>
+
       <nav class="sidebar-nav" aria-label="Chế độ xem">
         <button class="nav-item active" data-view="studio">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -275,10 +284,11 @@
         <div class="ipane" id="ipane-terminal">
           <div class="term-shell">
             <div class="term-head">
-              <span class="mono-sm" id="term-cwd">-</span>
+              <span class="term-status-wrap"><span class="status-dot" id="term-ws-status" title="WebSocket PTY"></span><span class="mono-sm" id="term-cwd">-</span></span>
               <div class="term-quick">
                 <button type="button" class="text-action" data-term-cmd="git status --short">git status</button>
                 <button type="button" class="text-action" data-term-cmd="pytest -q">pytest</button>
+                <button type="button" class="text-action" id="btn-term-reset" title="Khởi động lại shell">Reset</button>
               </div>
             </div>
             <div class="term-output" id="term-output"></div>
@@ -405,8 +415,18 @@
             <label class="check-row"><input type="checkbox" id="tog-negotiate" /><span>Đàm phán Sprint Contract trước khi viết code</span></label>
             <label class="check-row"><input type="checkbox" id="tog-routing" /><span>Tự chọn fast model cho task độ phức tạp thấp</span></label>
             <label class="check-row"><input type="checkbox" id="tog-browser" /><span>Bật kiểm thử trình duyệt (Playwright / DOM)</span></label>
+            <label class="check-row"><input type="checkbox" id="tog-web-tools" /><span>Bật Web Search &amp; Web Fetch (tài liệu trực tuyến)</span></label>
             <label class="check-row"><input type="checkbox" id="tog-rules" /><span>Tự nạp <code>HARNESS.md</code> / <code>.harness/rules/*.md</code></span></label>
             <label class="check-row"><input type="checkbox" id="tog-git" /><span>Tự động Git checkpoint commit khi qua QA</span></label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>Container Sandbox (Docker cô lập tùy chọn)</h4>
+          <div class="toggles-grid">
+            <label class="check-row"><input type="checkbox" id="tog-docker-sandbox" /><span>Chạy lệnh shell trong container Docker <em id="docker-avail-note"></em></span></label>
+            <label class="check-row"><input type="checkbox" id="tog-docker-net-off" /><span>Chặn mạng ngoài container (<code>--network=none</code>)</span></label>
+            <label class="field"><span>Docker Image</span><input type="text" id="docker-image-input" placeholder="python:3.12-slim" /></label>
           </div>
         </div>
 
@@ -425,7 +445,7 @@
         <div class="settings-section">
           <h4>Giấy phép &amp; Mã nguồn mở (MIT License)</h4>
           <details class="feat-card">
-            <summary><span class="feat-title">MIT License — Caltra v0.4.4</span></summary>
+            <summary><span class="feat-title">MIT License — Caltra v0.5.0</span></summary>
             <pre class="code-box" id="license-mit-text" style="margin-top:8px">Đang tải...</pre>
           </details>
           <details class="feat-card" style="margin-top:8px">

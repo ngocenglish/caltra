@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from harness.schemas import ChatMessage, LLMResponse
 
 T = TypeVar("T")
+DeltaCallback = Callable[[str], None]
 
 
 class ToolSpec(BaseModel):
@@ -43,6 +44,33 @@ class LLMProvider(ABC):
         thinking_budget_tokens: int = 0,
     ) -> LLMResponse:
         """Send conversation state and available tools to the underlying model."""
+
+    async def generate_stream(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessage],
+        tools: list[ToolSpec] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 8192,
+        thinking_budget_tokens: int = 0,
+        *,
+        on_text_delta: DeltaCallback | None = None,
+        on_thinking_delta: DeltaCallback | None = None,
+    ) -> LLMResponse:
+        """Stream response deltas when supported by provider, defaulting to generate()."""
+        resp = await self.generate(
+            system_prompt=system_prompt,
+            messages=messages,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_budget_tokens=thinking_budget_tokens,
+        )
+        if resp.thinking and on_thinking_delta is not None:
+            on_thinking_delta(resp.thinking)
+        if resp.content and on_text_delta is not None:
+            on_text_delta(resp.content)
+        return resp
 
 
 async def with_http_retries(

@@ -45,6 +45,7 @@ class SessionResult:
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_thinking_tokens: int = 0
+    total_cached_input_tokens: int = 0
     stopped_reason: str = "completed"
     log_file: Path | None = None
     transcript: list[ChatMessage] = field(default_factory=list)
@@ -127,24 +128,35 @@ class AgentLoop:
         cumulative_in = 0
         cumulative_out = 0
         cumulative_think = 0
+        cumulative_cached = 0
         compactions = 0
         recent_signatures: list[str] = []
 
         for turn in range(1, self.loop_cfg.max_turns_per_session + 1):
             self._emit("turn_start", {"role": self.role_name, "turn": turn})
 
-            response = await self.provider.generate(
+            def _on_text(piece: str) -> None:
+                if self.role_name == "chat":
+                    self._emit("assistant_delta", {"delta": piece})
+
+            def _on_thinking(piece: str) -> None:
+                self._emit("thinking_delta", {"role": self.role_name, "delta": piece})
+
+            response = await self.provider.generate_stream(
                 system_prompt=system_prompt,
                 messages=messages,
                 tools=self.registry.specs(),
                 temperature=temperature,
                 max_tokens=max_tokens,
                 thinking_budget_tokens=thinking_budget_tokens,
+                on_text_delta=_on_text,
+                on_thinking_delta=_on_thinking,
             )
 
             cumulative_in += response.usage.input_tokens
             cumulative_out += response.usage.output_tokens
             cumulative_think += response.usage.thinking_tokens
+            cumulative_cached += response.usage.cached_input_tokens
 
             assistant_msg = ChatMessage(
                 role="assistant",
@@ -186,6 +198,7 @@ class AgentLoop:
                     in_tok=cumulative_in,
                     out_tok=cumulative_out,
                     think_tok=cumulative_think,
+                    cached_tok=cumulative_cached,
                     reason="end_turn_without_submission",
                     messages=messages,
                 )
@@ -292,6 +305,7 @@ class AgentLoop:
                     in_tok=cumulative_in,
                     out_tok=cumulative_out,
                     think_tok=cumulative_think,
+                    cached_tok=cumulative_cached,
                     reason="terminal_submission",
                     messages=messages,
                 )
@@ -346,6 +360,7 @@ class AgentLoop:
                     in_tok=cumulative_in,
                     out_tok=cumulative_out,
                     think_tok=cumulative_think,
+                    cached_tok=cumulative_cached,
                     reason="context_budget_exceeded",
                     messages=messages,
                 )
@@ -359,6 +374,7 @@ class AgentLoop:
             in_tok=cumulative_in,
             out_tok=cumulative_out,
             think_tok=cumulative_think,
+            cached_tok=cumulative_cached,
             reason="max_turns_exceeded",
             messages=messages,
         )
@@ -374,6 +390,7 @@ class AgentLoop:
         in_tok: int,
         out_tok: int,
         think_tok: int,
+        cached_tok: int = 0,
         reason: str,
         messages: list[ChatMessage],
         terminal_name: str | None = None,
@@ -402,6 +419,7 @@ class AgentLoop:
             total_input_tokens=in_tok,
             total_output_tokens=out_tok,
             total_thinking_tokens=think_tok,
+            total_cached_input_tokens=cached_tok,
             stopped_reason=reason,
             log_file=durable_log.path if durable_log else None,
             transcript=messages,

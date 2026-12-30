@@ -1,194 +1,245 @@
-# AI Agent Harness Engine — Full Anthropic Harness Engineering Edition
+<p align="center">
+  <img src="assets/brand/caltra-logo.png" alt="Caltra Logo" width="220" />
+</p>
 
-Framework & CLI độc lập bằng Python hiện thực hoá **đầy đủ 100% hệ sinh thái Harness Engineering của Anthropic**, tổng hợp từ 4 công trình nghiên cứu kỹ thuật cốt lõi của Anthropic:
+<h1 align="center">Caltra</h1>
 
-1. ***Effective Harnesses for Long-Running Agents*** (Initializer + Shift-Change Coding Loop + `feature_list.json` + `progress.md` + Git Checkpoints + Browser E2E Verification)
-2. ***Harness Design for Long-Running Application Development*** (Đàm phán **Sprint Contract hai chiều** Generator ↔ Evaluator + **5D Hard-Floor Rubric** + Calibration Few-Shot + Playwright Evaluator)
-3. ***Scaling Managed Agents: Decoupling the Brain from the Hands*** (Tách 3 tầng **Brain – Hands – Durable Session Event Log** + Lọc API Keys khỏi môi trường shell con + Replay khôi phục phiên + Telemetry chi phí USD)
-4. ***Building Effective Agents*** & **Claude Code Architecture** (5 Workflow Patterns: *ComplexityRouter*, *PromptChain*, *ParallelSectioning*, *Multi-Judge Voting*, *Evaluator-Optimizer* + **Lifecycle Hooks** `PreToolUse`/`PostToolUse` + `HARNESS.md`/`CLAUDE.md` + `delegate_subagent` + **Native MCP Client** + **Extended Thinking** + **Parallel Git Worktrees**)
+<p align="center">
+  <strong>Cross-Platform AI Agent Harness &amp; Desktop Studio</strong><br />
+  Model-agnostic 4-Role Engineering Pipeline, Isolated Git Worktrees, MCP, LSP, Evals &amp; Production Observability
+</p>
 
-$$\text{Agent} = \text{Brain (Model + Extended Thinking)} + \text{Hands (Scrubbed Sandbox + DevServer + MCP/Playwright)} + \text{Session Plane (Durable Log + Out-of-Context Memory)}$$
-
----
-
-## 1. Sơ đồ Kiến trúc Tổng thể
-
-```
-User Goal + HARNESS.md / CLAUDE.md (.harness/rules/*.md)
-   │
-   ▼
-[1. PLANNER AGENT] (Read-only + Extended Thinking + Explorer Subagent)
-   ├──> .harness/spec.md
-   └──> .harness/feature_list.json (Gắn nhãn complexity + dependencies, mặc định "failing")
-   │
-   ▼
-[2. INITIALIZER AGENT] (Fresh context)
-   ├──> Scaffold dự án + Smoke test + chạy run_verification (exit_code = 0)
-   └──> Git Root Checkpoint Commit
-   │
-   ▼
-┌─────────── VÒNG LẶP SHIFT-CHANGE (TUẦN TỰ HOẶC SONG SONG TRÊN GIT WORKTREES) ───────────┐
-│                                                                                         │
-│  [2.5 BIDIRECTIONAL SPRINT CONTRACT NEGOTIATION]                                        │
-│     Generator đề xuất kế hoạch code & test ──> Evaluator thẩm định & ký duyệt           │
-│     └──> Lưu .harness/sprint_contract.json + Khóa bất biến feature_list.json            │
-│                                                                                         │
-│  [3. GENERATOR AGENT] (Fresh Context + ComplexityRouter chọn Fast/Frontier Model)       │
-│     ├──> Công cụ: Jailed FS, Scrubbed Shell, DevServer, Playwright E2E, MCP, Subagents  │
-│     ├──> Lifecycle Hooks: PreToolUse (exit 2 chặn lệnh) & PostToolUse (tự chạy linter)  │
-│     ├──> Adaptive Context Compaction: Nén thông minh nếu phiên đơn chạm ngưỡng token    │
-│     └──> Gọi submit_sprint bàn giao code + bằng chứng test                              │
-│                                                                                         │
-│  [4. ADVERSARIAL EVALUATOR / MULTI-JUDGE VOTING PANEL] (Fresh Context, Read-Only FS!)   │
-│     ├──> Tự đọc source, tự bật start_dev_server + chạy browser_e2e_audit / pytest       │
-│     └──> Chấm 5 chiều có ĐIỂM SÀN CỨNG (Hard Floors):                                   │
-│          1. Functional Correctness   2. Acceptance Criteria   3. Verification Evidence  │
-│          4. Code Quality & Safety    5. Product Depth & UX                              │
-│            ├── ĐẠT TẤT CẢ SÀN ──> Cập nhật "passing" + Git Commit / Merge Worktree      │
-│            └── RỚT BẤT KỲ SÀN ──> Ghi lỗi chi tiết để ca Generator mới tự phục hồi!     │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
-```
+<p align="center">
+  <a href="https://github.com/ngocenglish/caltra/actions/workflows/ci.yml"><img src="https://github.com/ngocenglish/caltra/actions/workflows/ci.yml/badge.svg" alt="CI Test Suite" /></a>
+  <a href="https://github.com/ngocenglish/caltra/releases/latest"><img src="https://img.shields.io/github/v/release/ngocenglish/caltra" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-black.svg" alt="License: MIT" /></a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-black.svg" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-black.svg" alt="Platforms" />
+</p>
 
 ---
 
-## 2. Chạy Desktop App (Windows, macOS, Linux) hoặc CLI
+## Overview
 
-### Desktop App — **Caltra v0.5.0** (Electron + PyInstaller runtime)
-- **Windows:** `apps/desktop/dist/Caltra-0.5.0-Setup-win-x64.exe` & `Caltra-0.5.0-Portable-win-x64.exe`
-- **macOS:** `Caltra-0.5.0-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
-- **Linux:** `Caltra-0.5.0-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
+**Caltra** is a standalone AI coding agent harness and desktop studio (Windows, macOS, Linux) built on modern harness engineering principles from Anthropic (*Effective Harnesses for Long-Running Agents*, *Harness Design*, *Scaling Managed Agents*, *Building Effective Agents*), OpenAI Codex, and DeepSeek Harness.
 
-**Nâng cấp v0.4.1:**
-- **Chat tương tác nhiều lượt + Human-in-the-Loop ApprovalGate:** Hỗ trợ chế độ `Chat` mặc định giữ ngữ cảnh hội thoại, đính kèm ảnh/tệp (upload, kéo-thả, dán Ctrl+V), phê duyệt tool (`Cho phép` / `Cho phép cả phiên` / `Từ chối`) và câu hỏi xác nhận `ask_user`.
-- **Diff Viewer, Embedded Terminal & Kéo giãn 3 cột:** Xem unified diff tô màu `+`/`-`, chạy lệnh sandbox ngay trong tab `Terminal` của Inspector, kéo thanh ngăn cột trái/phải.
-- **Dynamic Plugin System:** Bật/tắt 4 plugin tích hợp sẵn (`git-inspector`, `strict-security`, `ui-craft`, `test-first-tdd`) hoặc tạo plugin JSON tùy chỉnh tại `.harness/plugins/`.
+It combines an interactive **Electron + FastAPI Studio UI**, a scriptable **CLI (`caltra`)**, and a headless **Agent Client Protocol (`caltra acp`)** server so you can build, verify, benchmark, and audit software across **Anthropic Claude**, **Google Gemini**, **OpenAI / custom self-hosted vLLM & Qwen endpoints**, and **Ollama**.
 
-Chạy ở chế độ dev Desktop trực tiếp từ source:
-```bash
-cd apps/desktop
-npm install
-npm start
+---
+
+## Key Capabilities
+
+- **4-Role Shift-Change Pipeline & Sprint Contract Negotiation:** `Planner` -> `Initializer` -> `Generator <-> Adversarial Evaluator` loop backed by `.harness/spec.md`, `.harness/feature_list.json`, `.harness/progress.md`, and 5-dimensional hard-floor QA rubrics.
+- **Native SSE Streaming & Prompt Caching:** Real-time token/thinking streaming across Anthropic (`cache_control` breakpoints), OpenAI-compatible APIs (`cached_tokens`), and Gemini, with 10% cached token cost accounting.
+- **SQLite Multi-Thread Chat Store, FTS5 Search & `/rewind`:** Searchable chat threads in `.harness/chat.db` with per-turn byte-exact file + conversation rollback.
+- **Repo Map & Hybrid Codebase Search (`repo_map`, `semantic_search`):** Incremental SQLite AST dependency graph ranked with PageRank, blended with FTS5 BM25 and TF-IDF similarity.
+- **Multi-Language LSP & Code Intelligence (`lsp_query`, `run_diagnostics`, `find_symbol`):** JSON-RPC 2.0 stdio client for Python (`pyright-langserver`/`pylsp`), TypeScript/JS, Rust, Go, and C/C++, with AST/regex fallback.
+- **Isolated Git Worktree Subagents:** Single (`delegate_subagent`) and parallel (`delegate_parallel_subagents`, up to 4 concurrent workers) isolated worktree execution with serialized auto-merge.
+- **Local & Remote MCP (`MCPStdioClient` + `MCPHttpClient`):** Connect stdio MCP subprocesses or remote Streamable HTTP/SSE servers (`Mcp-Session-Id` + Bearer token env).
+- **Automatic Provider Failover & Hard Budget Cap:** Circuit-breaker fallback chain across providers plus hard `max_session_cost_usd` and `max_session_total_tokens` cutoffs.
+- **Layered Sandboxing:** Credential scrubbing (`*_API_KEY`, `*_SECRET`, `*_TOKEN`, `CALTRA_SECRET_KEY`), optional Docker isolation (`--network=none`), and native OS sandboxes without Docker (**macOS Seatbelt**, **Linux `bwrap`**, **Windows Job Objects**).
+- **Production Studio UI Features:**
+  - Drag-and-drop & clipboard paste multimodal inputs (Images + PDFs + source files)
+  - Hunk-level Git Diff accept (`stage`) / discard actions directly in the Diff inspector
+  - Persistent WebSocket interactive terminal (POSIX PTY resize/`^C` + Windows PowerShell)
+  - Cross-thread Auto-Memory (`.harness/MEMORY.md`) & background recurring `BackgroundScheduler`
+  - OS Keychain (`electron.safeStorage`) / Windows DPAPI secret encryption (`secrets.json`)
+  - Built-in desktop auto-updater (`electron-updater`) & OTLP/HTTP trace exporter (TTFT, TPS, Cache Hit %)
+- **Eval Harness (`caltra eval`):** Automated benchmark runner measuring `pass@1`, latency, token usage, USD cost, and A/B regression diffs (`--compare`).
+
+---
+
+## Architecture
+
+```text
+User Goal + HARNESS.md / CLAUDE.md + Auto-Memory (.harness/MEMORY.md)
+   │
+   ▼
+[1. PLANNER] ──► .harness/spec.md & .harness/feature_list.json (complexity + deps)
+   │
+   ▼
+[2. INITIALIZER] ──► Scaffold project, verify test runner, Git root checkpoint
+   │
+   ▼
+┌───────────────────── SHIFT-CHANGE SPRINT LOOP (Seq / Worktrees) ─────────────────────┐
+│  1. Bidirectional Sprint Contract Negotiation  ──► .harness/sprint_contract.json     │
+│  2. GENERATOR (Fresh Context + Repo Map + LSP + MCP + Lifecycle Hooks + Compaction)  │
+│  3. ADVERSARIAL EVALUATOR / MULTI-JUDGE PANEL (Read-Only FS + Playwright + 5D Rubric) │
+│     └──► PASS -> Atomic Git Checkpoint Commit | FAIL -> Fresh Fix Shift              │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+   │
+   ▼
+Session & Observability Plane: .harness/logs/*.jsonl + telemetry.json + OTLP Exporter
 ```
 
-Đóng gói Desktop App thủ công (Windows/macOS/Linux):
+### Module Layout
+
+| Module | Responsibility |
+| :--- | :--- |
+| `src/harness/orchestrator.py` | 4-role pipeline orchestration, ComplexityRouter, Parallel Git Worktrees |
+| `src/harness/core/loop.py` | Deterministic `AgentLoop`, compaction, thrashing guard, budget caps, TTFT/TPS |
+| `src/harness/core/approvals.py` | Human-in-the-loop tool permission presets (`auto`, `ask_dangerous`, `ask_all`) |
+| `src/harness/core/hooks.py` | Deterministic `PreToolUse` (exit 2 block), `PostToolUse`, `OnStop` shell hooks |
+| `src/harness/core/scheduler.py` | Persistent recurring `BackgroundScheduler` & FastAPI lifespan ticker |
+| `src/harness/llm/` | Providers for Anthropic, Gemini, OpenAI-compatible, Ollama, Mock & `FallbackLLMProvider` |
+| `src/harness/memory/repo_index.py` | SQLite AST symbol graph, PageRank Repo Map & FTS5/TF-IDF hybrid search |
+| `src/harness/memory/chat_db.py` | Multi-thread SQLite chat history, FTS5 search & per-turn workspace `/rewind` |
+| `src/harness/memory/auto_memory.py` | Cross-thread preference/convention persistence & `.harness/MEMORY.md` sync |
+| `src/harness/memory/git_ops.py` | Git checkpoints, worktrees, unified diff parser & single-hunk stage/discard |
+| `src/harness/tools/shell.py` | Credential-scrubbed shell, Docker sandbox & native OS sandbox (Seatbelt/`bwrap`/Job Object) |
+| `src/harness/tools/lsp_client.py` | Multi-language JSON-RPC 2.0 stdio LSP client (`definition`, `hover`, `references`) |
+| `src/harness/tools/subagent.py` | `delegate_subagent` (`explorer`/`verifier`/`worker`) & `delegate_parallel_subagents` |
+| `src/harness/mcp/client.py` | Local stdio (`MCPStdioClient`) & remote Streamable HTTP/SSE (`MCPHttpClient`) |
+| `src/harness/evals/runner.py` | Isolated benchmark runner (`caltra eval`) & baseline comparison |
+| `src/harness/session/events.py` & `otlp.py` | Durable JSONL replay logs, cost ledger, cache metrics & OTLP trace exporter |
+| `src/harness/acp/server.py` | Headless Agent Client Protocol (ACP) JSON-RPC 2.0 stdio server (`caltra acp`) |
+| `src/harness/web/` & `apps/desktop/` | FastAPI Studio backend, WebSocket terminal, encrypted `secrets.json` & Electron wrapper |
+
+---
+
+## Installation & Quick Start
+
+### 1. Desktop App (Recommended)
+
+Download the pre-built installer for your platform from [GitHub Releases](https://github.com/ngocenglish/caltra/releases/latest):
+
+- **Windows:** `Caltra-<version>-Setup-win-x64.exe` (NSIS Installer) or `Caltra-<version>-Portable-win-x64.exe`
+- **macOS:** `Caltra-<version>-mac-arm64.dmg`
+- **Linux:** `Caltra-<version>-linux-x86_64.AppImage` or `Caltra-<version>-linux-amd64.deb`
+
+### 2. CLI & Python Package
+
+Requires **Python 3.11+** and **Git**.
+
 ```bash
+git clone https://github.com/ngocenglish/caltra.git
+cd caltra
+python -m venv .venv
+# Linux / macOS:
+source .venv/bin/activate
+# Windows PowerShell:
+# .\.venv\Scripts\Activate.ps1
+
+pip install -e ".[dev]"
+```
+
+Launch the Web UI Studio or run commands directly with `caltra` *(note: `harness` is kept as a backwards-compatible alias)*:
+
+```bash
+# Launch Studio UI at http://127.0.0.1:3080
+caltra web
+
+# Run the full autonomous 4-Role Pipeline
+caltra run "Build a FastAPI task manager API with SQLite and pytest tests" -w ./my_project
+
+# Step-by-step control
+caltra plan "Build a URL shortener service" -w ./limiter
+caltra bootstrap -w ./limiter
+caltra step -w ./limiter --judges 3
+caltra evaluate -w ./limiter --feature F-001
+caltra status -w ./limiter
+caltra telemetry -w ./limiter
+
+# Run coding benchmark suite & compare against a baseline report
+caltra eval --provider openai --model gpt-4.1-mini
+caltra eval --provider anthropic --model claude-sonnet-4-6 --compare .harness/evals/baseline.json
+
+# Start headless IDE / ACP JSON-RPC server or manage schedules
+caltra acp -w ./my_project
+caltra schedule add --name "Nightly Tests" --workspace-id default --prompt "Run pytest" --interval 1440
+```
+
+---
+
+## Provider & Self-Hosted Endpoint Setup
+
+Configure keys via the Desktop **Settings** modal (stored encrypted via Electron `safeStorage` / Windows DPAPI) or via environment variables / `.env`:
+
+```bash
+# Anthropic Claude
+export ANTHROPIC_API_KEY="sk-ant-..."
+
+# Google Gemini
+export GEMINI_API_KEY="AIza..."
+
+# OpenAI or any Self-Hosted OpenAI-Compatible Server (vLLM, Qwen, LiteLLM, OpenRouter)
+export OPENAI_BASE_URL="https://qwen.example.vn/v1"
+export OPENAI_API_KEY="your-api-key"
+
+# Local Ollama
+export OLLAMA_BASE_URL="http://localhost:11434/v1"
+```
+
+---
+
+## Configuration (`harness.toml`)
+
+Drop a `harness.toml` in your project root for per-role routing, failovers, budget limits, hooks, remote MCP servers, and OTLP observability:
+
+```toml
+[harness]
+negotiate_sprint_contracts = true
+enable_complexity_routing = true
+parallel_worktree_workers = 2
+evaluator_voting_judges = 3
+enable_web_tools = true
+
+[loop]
+context_strategy = "hybrid_compaction"
+max_session_cost_usd = 2.50
+max_session_total_tokens = 200000
+
+[sandbox]
+use_os_sandbox = true
+os_sandbox_block_network = true
+
+[roles.generator]
+provider = "anthropic"
+model = "claude-sonnet-4-6"
+fast_model = "claude-haiku-4-5"
+
+[[roles.generator.fallbacks]]
+provider = "openai"
+model = "gpt-4.1-mini"
+
+[telemetry]
+otlp_endpoint = "http://localhost:4318/v1/traces"
+service_name = "caltra-studio"
+
+[[hooks]]
+event = "PreToolUse"
+matcher = "write_file|edit_file"
+command = "ruff check ."
+
+[[mcp_servers]]
+name = "github"
+transport = "http"
+url = "https://api.githubcopilot.com/mcp/"
+bearer_token_env = "GITHUB_TOKEN"
+enabled = true
+```
+
+---
+
+## Development & Packaging
+
+```bash
+# Run the full test suite
+pytest -v
+
+# Build the standalone Python backend binary (PyInstaller)
 python scripts/generate_icons.py
 python scripts/build_backend.py
+
+# Package desktop installers (Node.js 22+)
 cd apps/desktop
-npm run dist:win   # hoặc dist:mac / dist:linux
-```
-
-*(Tự động phát hành cả 3 hệ điều hành khi đẩy tag `v*` lên GitHub nhờ workflow [.github/workflows/release-desktop.yml](.github/workflows/release-desktop.yml)).*
-
-*(Ngoài ra vẫn giữ chế độ `harness web` và các lệnh CLI bên dưới nếu muốn chạy nhanh không mở vỏ Electron).*
-
-Kiểm tra nhanh trạng thái & telemetry trên dòng lệnh:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-
-# Xem bảng trạng thái Feature, Project Rules, Telemetry và lịch sử Git
-harness status --workspace .\todo_app
-
-# Xem chi tiết token, Extended Thinking tokens và chi phí USD từng phiên
-harness telemetry --workspace .\todo_app
+npm install
+npm run dist:win   # or dist:mac / dist:linux
 ```
 
 ---
 
-## 3. Các lệnh CLI & Tính năng Nâng cao
+## License
 
-### Chạy dự án thực tế với Đa mô hình, Parallel Worktrees & Multi-Judge Voting
-```powershell
-# Tạo file harness.toml mẫu chứa đầy đủ cấu hình Roles, Hooks, Rubric Floors & MCP
-harness init-config --force
-
-# Chạy full pipeline với 2 Git Worktrees song song (-j 2) và hội đồng 3 giám khảo QA (--judges 3)
-harness run "Xây dựng ứng dụng Web Todo bằng FastAPI + HTML/JS kèm pytest" `
-  --workspace .\todo_app `
-  --parallel 2 `
-  --judges 3
-```
-
-### Điều khiển từng bước (Human-in-the-Loop) & Replay Session Log
-```powershell
-harness plan "Xây dựng thư viện Rate Limiter" -w .\limiter
-harness bootstrap -w .\limiter
-harness step -w .\limiter
-harness evaluate -w .\limiter --feature F-001
-
-# Kiểm tra & tái tạo trạng thái hội thoại từ Durable Event Log (.jsonl)
-harness inspect-session .\todo_app\.harness\logs\<ten_file>.jsonl
-```
-
-### Tích hợp Quy tắc dự án (`HARNESS.md` / `CLAUDE.md`), Lifecycle Hooks & MCP (`@playwright/mcp`)
-1. **Quy tắc dự án phân cấp:** Đặt file `HARNESS.md`, `CLAUDE.md`, hoặc `.harness/rules/*.md` trong thư mục dự án — Harness sẽ tự động nạp vào system prompt của mọi Agent.
-2. **Lifecycle Hooks (`harness.toml`):**
-   ```toml
-   [[hooks]]
-   event = "PostToolUse"
-   matcher = "write_file|edit_file"
-   command = "ruff check ."
-   ```
-   *(Nếu hook `PreToolUse` trả về mã thoát `2`, lời gọi công cụ sẽ bị chặn ngay lập tức và trả lý do về cho Model).*
-3. **External MCP Servers (`harness.toml`):**
-   ```toml
-   [[mcp_servers]]
-   name = "playwright"
-   command = "npx"
-   args = ["-y", "@playwright/mcp@latest", "--headless"]
-   enabled = true
-   ```
-
----
-
-## 4. Ánh xạ Mã nguồn với Nghiên cứu của Anthropic
-
-| Thành phần trong `c:\harness` | Nguyên lý Anthropic tương ứng |
-| :--- | :--- |
-| `src/harness/session/events.py` | **Managed Agents Session Plane:** Append-only event stream (`seq`), crash-recovery replay, USD cost telemetry |
-| `src/harness/tools/shell.py` | **Managed Agents Hands Plane:** Lọc bỏ `*_API_KEY`/`*_SECRET` khỏi child env + quản lý `DevServerManager` |
-| `src/harness/tools/browser.py` | **Playwright Evaluator:** Chạy Chromium headless bắt `console.error`, thao tác UI, chụp ảnh `.harness/screenshots/` |
-| `src/harness/mcp/client.py` | **Model Context Protocol:** JSON-RPC 2.0 stdio client gắn mọi MCP server ngoài vào `ToolRegistry` |
-| `src/harness/core/hooks.py` | **Claude Code Hooks:** `PreToolUse` (exit 2 block), `PostToolUse` (auto-lint), `PreSprint`, `PostSprint`, `OnStop` |
-| `src/harness/core/compaction.py` | **Hybrid Context Strategy:** Nén các lượt tìm kiếm giữa ca khi chạm ngưỡng token + Reset 100% khi sang ca mới |
-| `src/harness/memory/project_rules.py` | **Hierarchical Memory:** Tự động nạp `HARNESS.md`, `CLAUDE.md`, `AGENTS.md`, `.harness/rules/*.md` |
-| `src/harness/tools/subagent.py` | **Orchestrator-Workers / Subagents:** Công cụ `delegate_subagent` (`explorer` / `verifier`) giữ sạch context chính |
-| `src/harness/workflows/patterns.py` | **Building Effective Agents:** `ComplexityRouter`, `PromptChain`, `ParallelSectioning`, `ParallelVoting`, `EvaluatorOptimizer` |
-| `src/harness/agents/roles.py` | **Sprint Contract Negotiation:** Đàm phán hai chiều Generator ↔ Evaluator trước khi viết code |
-| `src/harness/orchestrator.py` | **5D Hard-Floor Rubric & Parallel Git Worktrees:** Chấm điểm sàn cứng 5 chiều & chạy song song nhiều nhánh worktree |
-| `src/harness/web/secrets.py` | **Encrypted Secrets:** Mã hoá API keys qua Electron OS Keychain (`safeStorage`) / Windows DPAPI |
-| `src/harness/tools/lsp_client.py` | **Multi-Language LSP Client:** Giao tiếp Language Server qua JSON-RPC 2.0 (`definition`, `hover`, `references`) |
-| `src/harness/memory/auto_memory.py` | **Cross-Thread Auto-Memory:** Tự ghi nhớ sở thích & quy ước dự án vào `.harness/MEMORY.md` |
-| `src/harness/evals/runner.py` | **Eval Harness:** Chạy benchmark `harness eval`, đo `pass@1`, chi phí & so sánh A/B |
-| `src/harness/memory/repo_index.py` | **Repo Map & Hybrid Search:** Đồ thị symbol AST + PageRank + FTS5 BM25 + TF-IDF |
-| `src/harness/mcp/client.py` | **Remote MCP + Stdio:** Hỗ trợ kết nối MCP qua Streamable HTTP/SSE & `Mcp-Session-Id` |
-| `src/harness/llm/fallback.py` | **Provider Failover:** Circuit breaker tự chuyển provider/model khi lỗi API |
-| `src/harness/session/otlp.py` | **Observability & OTLP:** Xuất span OpenTelemetry/HTTP JSON, đo TTFT, TPS & Cache Hit % |
-| `src/harness/core/scheduler.py` | **Background Scheduler:** Đặt lịch tác vụ chạy nền định kỳ (`harness schedule` & Web API) |
-
----
-
-## 5. Nâng cấp Caltra v0.7.0 (Enterprise Eval, Repo Map, Remote MCP, OTLP & OS Sandbox)
-
-- **Eval Harness (`harness eval`):** Chấm `pass@1`, chi phí và thời gian trên bài test thực, so sánh hồi quy giữa các model/prompt (`--compare`).
-- **Repo Map & Hybrid Search (`repo_map`, `semantic_search`):** Lập chỉ mục `.harness/repo_index.db` xếp hạng file bằng PageRank + tìm kiếm kết hợp BM25/TF-IDF.
-- **Remote MCP HTTP/SSE, Failover & Hard Budget Cap:** Kết nối MCP từ xa, circuit breaker failover giữa nhiều model và dừng cứng theo trần USD/tokens.
-- **OTLP & Live Analytics:** Theo dõi tỷ lệ Cache Hit %, TTFT (ms), TPS (tok/s) trên giao diện và xuất OTLP traces.
-- **OS Sandbox không cần Docker, Hunk-level Diff & Scheduler:** Cô lập tiến trình bằng Seatbelt / bubblewrap / Windows Job Object, chấp nhận/bỏ từng hunk trong tab Diff và đặt lịch chạy định kỳ.
-
-## 6. Nâng cấp Caltra v0.6.0 (Production Desktop & Frontier Agent)
-
-- **CI Test Gate & Auto-Updater (`electron-updater`):** Kiểm thử `pytest` đa nền tảng trong `.github/workflows/ci.yml`, cổng kiểm thử trước khi phát hành `release-desktop.yml`, hỗ trợ Code Signing tùy chọn qua GitHub Secrets và tự kiểm tra/tải bản mới ngay trong ứng dụng Desktop.
-- **Bảo mật OS Keychain / Windows DPAPI:** Tự động mã hóa và migrate API keys sang `.harness/secrets.json` (tách khỏi `.env` thuần).
-- **Đa phương thức (Images + PDF + Drag & Drop / Paste):** Dán ảnh clipboard, kéo-thả PDF/tệp, gửi PDF native (`document` / `inlineData`) cho Anthropic/Gemini và trích xuất text cho model OpenAI-compatible.
-- **Subagent Git Worktree cô lập & Parallel Fan-Out:** `delegate_subagent(subagent_type="worker", use_worktree=True, auto_merge=True)` và `delegate_parallel_subagents` (tối đa 4 task đồng thời).
-- **Terminal PTY/VT100 & LSP Client đa ngôn ngữ:** Hỗ trợ PTY trên macOS/Linux, tín hiệu ngắt `^C`, resize WebSocket và công cụ `lsp_query`.
-- **Auto-Memory xuyên phiên:** Trích xuất tự động quy ước, lưu workspace/global và quản lý trực tiếp trong tab Môi trường.
-
----
-
-## 6. Giấy phép (License)
-
-- Dự án **Caltra** được phát hành theo giấy phép **MIT License** — xem toàn văn tại [LICENSE](LICENSE).
-- Danh sách giấy phép và ghi nhận các thư viện, font chữ mã nguồn mở đi kèm xem tại [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- Released under the [MIT License](LICENSE).
+- Third-party open-source attributions and license notices are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

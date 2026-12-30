@@ -29,6 +29,7 @@ browser = [
 ]
 
 [project.scripts]
+caltra = "harness.cli:app"
 harness = "harness.cli:app"
 
 [project.urls]

@@ -20,8 +20,8 @@ from harness.orchestrator import HarnessOrchestrator, PipelineReport
 from harness.session.events import DurableSessionLog, TelemetryLedger
 
 app = typer.Typer(
-    name="harness",
-    help="Full Anthropic-grade AI Agent Harness Engine (Managed Agents 3-Plane + 4-Role + Worktrees + MCP + Hooks)",
+    name="caltra",
+    help="Caltra — Cross-platform AI Agent Harness Engine (4-Role Pipeline, Worktrees, MCP, LSP, Evals & Desktop Studio)",
     no_args_is_help=True,
 )
 console = Console()

@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -47,6 +48,7 @@ from harness.tools.base import SandboxViolationError, resolve_jailed_path
 from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry
 
+APP_VERSION = "0.4.1"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 
@@ -126,7 +128,7 @@ class LiveRunHub:
         self._task: asyncio.Task[None] | None = None
         self._seq: int = 0
 
-    def publish(self, event_type: str, data: dict[str, Any]) -> None:
+    def publish(self, event_type: str, data: dict[str, Any], *, store: bool = True) -> None:
         self._seq += 1
         envelope = {
             "seq": self._seq,
@@ -134,14 +136,24 @@ class LiveRunHub:
             "event": event_type,
             "data": data,
         }
-        self.events_history.append(envelope)
-        if len(self.events_history) > 1200:
-            self.events_history = self.events_history[-800:]
+        if store:
+            self.events_history.append(envelope)
+            if len(self.events_history) > 1200:
+                self.events_history = self.events_history[-800:]
         for q in list(self._subscribers):
             try:
                 q.put_nowait(envelope)
             except asyncio.QueueFull:
                 pass
+
+    def mark_gate_resolved(self, event_type: str, gate_id: str, meta: dict[str, Any]) -> None:
+        for env in reversed(self.events_history):
+            if env.get("event") == event_type and env.get("data", {}).get("id") == gate_id:
+                env["data"]["resolved"] = True
+                env["data"].update(meta)
+                break
+        resolved_evt = "approval_resolved" if event_type == "approval_required" else "question_resolved"
+        self.publish(resolved_evt, {"id": gate_id, **meta}, store=False)
 
     def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=300)
@@ -166,6 +178,10 @@ class LiveRunHub:
     async def stop(self) -> bool:
         if self.approval_gate is not None:
             self.approval_gate.cancel_all()
+        for env in self.events_history:
+            if env.get("event") in ("approval_required", "user_question_required") and not env.get("data", {}).get("resolved"):
+                env["data"]["resolved"] = True
+                env["data"]["cancelled"] = True
         if self._task and not self._task.done():
             self._task.cancel()
             try:
@@ -184,7 +200,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         registry.config = default_config
     hub = LiveRunHub()
 
-    app = FastAPI(title="Caltra", version="0.4.0")
+    app = FastAPI(title="Caltra", version=APP_VERSION)
 
     @app.get("/")
     async def index() -> FileResponse:
@@ -205,7 +221,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
     async def get_state() -> dict[str, Any]:
         active = registry.active_workspace()
         return {
-            "version": "0.4.0",
+            "version": APP_VERSION,
             "app_root": str(app_root),
             "active_workspace_id": active.id if active else None,
             "workspaces": registry.list_workspaces(),
@@ -215,6 +231,39 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
             "disabled_plugins": list(registry.state.disabled_plugins),
             "slash_commands": _slash_commands_catalog(),
         }
+
+    @app.get("/api/updates/check")
+    async def check_for_updates() -> dict[str, Any]:
+        url = "https://api.github.com/repos/ngocenglish/caltra/releases/latest"
+        try:
+            async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+                resp = await client.get(url, headers={"Accept": "application/vnd.github+json"})
+            if resp.status_code != 200:
+                return {
+                    "current_version": APP_VERSION,
+                    "latest_version": APP_VERSION,
+                    "update_available": False,
+                    "release_url": "",
+                    "checked": False,
+                }
+            data = resp.json()
+            latest = str(data.get("tag_name") or "").lstrip("v").strip() or APP_VERSION
+            rel_url = str(data.get("html_url") or "")
+            return {
+                "current_version": APP_VERSION,
+                "latest_version": latest,
+                "update_available": _is_newer_version(latest, APP_VERSION),
+                "release_url": rel_url,
+                "checked": True,
+            }
+        except Exception:  # noqa: BLE001
+            return {
+                "current_version": APP_VERSION,
+                "latest_version": APP_VERSION,
+                "update_available": False,
+                "release_url": "",
+                "checked": False,
+            }
 
     @app.post("/api/workspaces")
     async def add_workspace(req: WorkspaceCreateRequest) -> dict[str, Any]:
@@ -431,6 +480,20 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
     async def get_run_events() -> dict[str, Any]:
         return {"status": hub.status_dict(), "events": hub.events_history[-250:]}
 
+    @app.get("/api/workspaces/{workspace_id}/chat")
+    async def get_workspace_chat(workspace_id: str) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
+        msgs, ui_events = _load_chat_store(ws.resolved_path)
+        if workspace_id not in hub.chat_histories and msgs:
+            hub.chat_histories[workspace_id] = msgs
+        return {
+            "workspace_id": workspace_id,
+            "events": ui_events,
+            "message_count": len(msgs),
+        }
+
     @app.post("/api/runs/clear")
     async def clear_run_events(
         workspace_id: str | None = Query(default=None),
@@ -442,8 +505,13 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         if clear_chat:
             if workspace_id:
                 hub.chat_histories.pop(workspace_id, None)
+                ws = registry.get_workspace(workspace_id)
+                if ws is not None:
+                    _clear_chat_store(ws.resolved_path)
             else:
                 hub.chat_histories.clear()
+                for entry in registry.state.workspaces:
+                    _clear_chat_store(entry.resolved_path)
         return {"ok": True}
 
     @app.post("/api/runs/stop")
@@ -458,6 +526,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         ok = hub.approval_gate.resolve_approval(approval_id, req.decision, req.note)
         if not ok:
             raise HTTPException(status_code=404, detail="Yêu cầu phê duyệt đã hết hạn hoặc không tồn tại.")
+        hub.mark_gate_resolved("approval_required", approval_id, {"decision": req.decision, "note": req.note})
         return {"ok": True, "approval_id": approval_id, "decision": req.decision}
 
     @app.post("/api/runs/questions/{question_id}")
@@ -467,6 +536,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         ok = hub.approval_gate.resolve_question(question_id, req.answer)
         if not ok:
             raise HTTPException(status_code=404, detail="Câu hỏi đã hết hạn hoặc không tồn tại.")
+        hub.mark_gate_resolved("user_question_required", question_id, {"answer": req.answer})
         return {"ok": True, "question_id": question_id}
 
     @app.post("/api/runs/start")
@@ -555,6 +625,11 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                     screenshots_dir = ws.resolved_path / ".harness" / "screenshots"
                     hook_engine = HookEngine(ws.resolved_path, cfg.hooks, cfg.sandbox)
 
+                    prior_msgs, prior_ui_events = _load_chat_store(ws.resolved_path)
+                    if ws.id not in hub.chat_histories and prior_msgs:
+                        hub.chat_histories[ws.id] = prior_msgs
+
+                    turn_start_idx = len(hub.events_history)
                     hub.publish(
                         "user_turn",
                         {
@@ -585,6 +660,19 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         on_event=lambda evt, data: hub.publish(evt, data),
                     )
                     hub.chat_histories[ws.id] = updated_history
+
+                    reply_text = result.final_text or ""
+                    if reply_text:
+                        chunk_size = 24
+                        for idx in range(0, len(reply_text), chunk_size):
+                            hub.publish(
+                                "assistant_delta",
+                                {"workspace_id": ws.id, "delta": reply_text[idx : idx + chunk_size]},
+                                store=False,
+                            )
+                            if hub._subscribers:
+                                await asyncio.sleep(0.008)
+
                     usage_obj = TokenUsage(
                         input_tokens=result.total_input_tokens,
                         output_tokens=result.total_output_tokens,
@@ -614,7 +702,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         "assistant_reply",
                         {
                             "workspace_id": ws.id,
-                            "text": result.final_text,
+                            "text": reply_text,
                             "tokens_used": total_tokens,
                             "turns": result.turns_used,
                         },
@@ -626,9 +714,15 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                             "total_tokens_used": total_tokens,
                             "estimated_cost_usd": cost,
                             "turns": result.turns_used,
-                            "summary": result.final_text,
+                            "summary": reply_text,
                         },
                     )
+                    new_turn_events = [
+                        e
+                        for e in hub.events_history[turn_start_idx:]
+                        if e.get("event") not in ("run_started", "run_complete")
+                    ]
+                    _save_chat_store(ws.resolved_path, updated_history, [*prior_ui_events, *new_turn_events])
                     return
 
                 orch = HarnessOrchestrator(
@@ -1024,6 +1118,62 @@ def _collect_workspace_diff(root: Path) -> dict[str, Any]:
         "files": entries,
         "summary": {"files": len(entries), "added": total_added, "removed": total_removed},
     }
+
+
+def _chat_store_path(root: Path) -> Path:
+    return root / ".harness" / "chat_history.json"
+
+
+def _load_chat_store(root: Path) -> tuple[list[ChatMessage], list[dict[str, Any]]]:
+    fp = _chat_store_path(root)
+    if not fp.is_file():
+        return [], []
+    try:
+        raw = json.loads(fp.read_text(encoding="utf-8"))
+        msgs = [ChatMessage.model_validate(m) for m in (raw.get("messages") or [])]
+        events = list(raw.get("events") or [])
+        return msgs, events
+    except Exception:  # noqa: BLE001
+        return [], []
+
+
+def _save_chat_store(root: Path, messages: list[ChatMessage], ui_events: list[dict[str, Any]]) -> None:
+    fp = _chat_store_path(root)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    trimmed_events = ui_events[-200:]
+    # Strip very large base64 payloads from persisted UI cards while keeping metadata
+    safe_events: list[dict[str, Any]] = []
+    for env in trimmed_events:
+        copied = json.loads(json.dumps(env, ensure_ascii=False))
+        atts = copied.get("data", {}).get("attachments")
+        if isinstance(atts, list):
+            for att in atts:
+                if isinstance(att, dict) and len(str(att.get("data_base64") or "")) > 400_000:
+                    att["data_base64"] = ""
+        safe_events.append(copied)
+    payload = {
+        "updated_at": datetime.now(UTC).isoformat(),
+        "messages": [m.model_dump(mode="json") for m in messages[-80:]],
+        "events": safe_events,
+    }
+    fp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _clear_chat_store(root: Path) -> None:
+    fp = _chat_store_path(root)
+    if fp.is_file():
+        try:
+            fp.unlink()
+        except OSError:
+            pass
+
+
+def _is_newer_version(latest: str, current: str) -> bool:
+    def _parse(v: str) -> tuple[int, ...]:
+        parts = re.findall(r"\d+", v.lstrip("vV"))
+        return tuple(int(p) for p in parts[:4]) if parts else (0,)
+
+    return _parse(latest) > _parse(current)
 
 
 def _slash_commands_catalog() -> list[dict[str, str]]:

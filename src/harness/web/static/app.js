@@ -34,6 +34,93 @@ function esc(value) {
     .replace(/"/g, "&quot;");
 }
 
+function renderMarkdown(raw) {
+  const src = String(raw || "").replace(/\r\n/g, "\n");
+  const codeBlocks = [];
+  let text = src.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    const cleanCode = code.replace(/\n$/, "");
+    codeBlocks.push(
+      `<div class="md-code-block"><div class="md-code-head"><span>${esc(lang || "text")}</span><button type="button" class="md-copy-btn" data-copy-code>Copy</button></div><pre><code>${esc(cleanCode)}</code></pre></div>`
+    );
+    return `\u0000CB_${idx}\u0000`;
+  });
+
+  const inlineCodes = [];
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code>${esc(code)}</code>`);
+    return `\u0000IC_${idx}\u0000`;
+  });
+
+  const fmtInline = (line) => {
+    let s = esc(line);
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+    return s.replace(/\u0000IC_(\d+)\u0000/g, (_, i) => inlineCodes[Number(i)] || "");
+  };
+
+  const lines = text.split("\n");
+  const out = [];
+  let listTag = null;
+  const closeList = () => {
+    if (listTag) {
+      out.push(`</${listTag}>`);
+      listTag = null;
+    }
+  };
+
+  for (const ln of lines) {
+    const trimmed = ln.trim();
+    const cbMatch = trimmed.match(/^\u0000CB_(\d+)\u0000$/);
+    if (cbMatch) {
+      closeList();
+      out.push(codeBlocks[Number(cbMatch[1])] || "");
+      continue;
+    }
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      closeList();
+      const lvl = hMatch[1].length;
+      out.push(`<h${lvl}>${fmtInline(hMatch[2])}</h${lvl}>`);
+      continue;
+    }
+    if (trimmed.startsWith("> ")) {
+      closeList();
+      out.push(`<blockquote>${fmtInline(trimmed.slice(2))}</blockquote>`);
+      continue;
+    }
+    const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+    if (ulMatch) {
+      if (listTag !== "ul") {
+        closeList();
+        listTag = "ul";
+        out.push("<ul>");
+      }
+      out.push(`<li>${fmtInline(ulMatch[1])}</li>`);
+      continue;
+    }
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+    if (olMatch) {
+      if (listTag !== "ol") {
+        closeList();
+        listTag = "ol";
+        out.push("<ol>");
+      }
+      out.push(`<li>${fmtInline(olMatch[1])}</li>`);
+      continue;
+    }
+    closeList();
+    if (!trimmed) continue;
+    out.push(`<p>${fmtInline(ln)}</p>`);
+  }
+  closeList();
+  return out.join("").replace(/\u0000CB_(\d+)\u0000/g, (_, i) => codeBlocks[Number(i)] || "");
+}
+
 function toast(msg, ms = 2800) {
   const el = $("#toast");
   el.textContent = msg;
@@ -65,7 +152,41 @@ async function init() {
     await refreshSnapshot();
   }
   await replayExistingEvents();
+  if (!state.events.length && state.activeWorkspaceId) {
+    await loadWorkspaceChat();
+  }
+  checkForUpdates();
   connectSSE();
+}
+
+async function loadWorkspaceChat() {
+  if (!state.activeWorkspaceId) return;
+  try {
+    const data = await api(`/api/workspaces/${state.activeWorkspaceId}/chat`);
+    if (Array.isArray(data.events) && data.events.length > 0) {
+      state.events = data.events;
+      renderAllEvents();
+    } else if (!state.running) {
+      state.events = [];
+      renderAllEvents();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function checkForUpdates() {
+  try {
+    const res = await api("/api/updates/check");
+    const pill = $("#update-pill");
+    if (pill && res.update_available && res.release_url) {
+      pill.href = res.release_url;
+      pill.textContent = `Có bản mới v${res.latest_version} →`;
+      pill.classList.remove("hidden");
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function initColumnResizers() {
@@ -321,8 +442,36 @@ function connectSSE() {
 }
 
 function handleIncomingEvent(envelope) {
-  state.events.push(envelope);
   const { event, data } = envelope;
+
+  if (event === "assistant_delta") {
+    $("#studio-stage").classList.remove("is-hero");
+    $("#btn-clear-timeline").classList.remove("hidden");
+    const feed = $("#timeline-feed");
+    let turn = $("#streaming-assistant-turn");
+    if (!turn) {
+      state._streamBuffer = "";
+      turn = document.createElement("div");
+      turn.id = "streaming-assistant-turn";
+      turn.className = "chat-turn is-assistant";
+      turn.innerHTML = `<div class="chat-bubble is-streaming"></div>`;
+      feed.appendChild(turn);
+    }
+    state._streamBuffer = (state._streamBuffer || "") + (data.delta || "");
+    const bubble = turn.querySelector(".chat-bubble");
+    if (bubble) bubble.textContent = state._streamBuffer;
+    const scroll = $("#timeline-scroll");
+    scroll.scrollTop = scroll.scrollHeight;
+    return;
+  }
+
+  if (event === "approval_resolved" || event === "question_resolved") {
+    const card = document.querySelector(`.gate-card[data-gate-id="${CSS.escape(data.id || "")}"]`);
+    if (card) markGateCardResolved(card, data.decision || data.answer || "Đã xác nhận");
+    return;
+  }
+
+  state.events.push(envelope);
 
   if (event === "run_started") {
     setRunningState(true, data.mode);
@@ -332,7 +481,14 @@ function handleIncomingEvent(envelope) {
       state.activeWorkspaceId = data.workspace_id;
       loadState();
     }
-  } else if (event === "run_complete" || event === "run_error" || event === "run_stopped") {
+  } else if (event === "assistant_reply" || event === "run_error" || event === "run_stopped") {
+    $("#streaming-assistant-turn")?.remove();
+    state._streamBuffer = "";
+    if (event === "run_error" || event === "run_stopped") {
+      setRunningState(false, null);
+      refreshSnapshot();
+    }
+  } else if (event === "run_complete") {
     setRunningState(false, null);
     refreshSnapshot();
   } else if (event === "phase_complete" || event === "sprint_passed" || event === "sprint_rejected" || event === "tool_call") {
@@ -346,6 +502,17 @@ function handleIncomingEvent(envelope) {
   appendEventNode(envelope);
   const scroll = $("#timeline-scroll");
   scroll.scrollTop = scroll.scrollHeight;
+}
+
+function markGateCardResolved(card, summaryText) {
+  card.classList.add("resolved");
+  card.querySelectorAll("button, input").forEach((el) => (el.disabled = true));
+  if (!card.querySelector(".gate-resolved-note")) {
+    const note = document.createElement("div");
+    note.className = "gate-resolved-note";
+    note.textContent = `✓ Đã xử lý: ${summaryText}`;
+    card.appendChild(note);
+  }
 }
 
 function setRunningState(running, mode) {
@@ -440,9 +607,12 @@ function appendEventNode(envelope) {
     el.innerHTML = `<div class="chat-bubble">${esc(data.text || "(đính kèm tệp)")}${imgs ? `<div class="chat-attach-gallery">${imgs}</div>` : ""}${docs ? `<div class="chat-attach-gallery">${docs}</div>` : ""}</div>`;
   } else if (event === "assistant_reply") {
     el.className = "chat-turn is-assistant";
-    el.innerHTML = `<div class="chat-bubble">${esc(data.text || "")}</div><div class="chat-meta">${Number(data.tokens_used || 0).toLocaleString()} tokens · ${esc(data.turns || 1)} lượt tool</div>`;
+    el.innerHTML = `<div class="chat-bubble md-content">${renderMarkdown(data.text || "")}</div><div class="chat-meta">${Number(data.tokens_used || 0).toLocaleString()} tokens · ${esc(data.turns || 1)} lượt tool</div>`;
   } else if (event === "approval_required") {
-    el.className = "gate-card";
+    el.className = `gate-card${data.resolved ? " resolved" : ""}`;
+    el.dataset.gateId = data.id || "";
+    const disabled = data.resolved ? " disabled" : "";
+    const resolvedText = data.cancelled ? "Đã huỷ" : (data.decision || "Đã phê duyệt");
     el.innerHTML = `
       <div class="gate-head">
         <span>Cần phê duyệt công cụ: <code>${esc(data.tool)}</code></span>
@@ -450,14 +620,18 @@ function appendEventNode(envelope) {
       </div>
       <pre class="gate-args">${esc(JSON.stringify(data.arguments || {}, null, 2))}</pre>
       <div class="gate-actions">
-        <button type="button" class="btn-primary" data-approve="${esc(data.id)}" data-decision="allow">Cho phép</button>
-        <button type="button" class="btn-subtle" data-approve="${esc(data.id)}" data-decision="allow_session">Cho phép cả phiên</button>
-        <button type="button" class="btn-danger" data-approve="${esc(data.id)}" data-decision="deny">Từ chối</button>
-      </div>`;
+        <button type="button" class="btn-primary" data-approve="${esc(data.id)}" data-decision="allow"${disabled}>Cho phép</button>
+        <button type="button" class="btn-subtle" data-approve="${esc(data.id)}" data-decision="allow_session"${disabled}>Cho phép cả phiên</button>
+        <button type="button" class="btn-danger" data-approve="${esc(data.id)}" data-decision="deny"${disabled}>Từ chối</button>
+      </div>
+      ${data.resolved ? `<div class="gate-resolved-note">✓ Đã xử lý: ${esc(resolvedText)}</div>` : ""}`;
   } else if (event === "user_question_required") {
-    el.className = "gate-card is-question";
+    el.className = `gate-card is-question${data.resolved ? " resolved" : ""}`;
+    el.dataset.gateId = data.id || "";
+    const disabled = data.resolved ? " disabled" : "";
+    const resolvedText = data.cancelled ? "Đã huỷ" : (data.answer || "Đã trả lời");
     const opts = (data.options || [])
-      .map((opt) => `<button type="button" class="quick-chip" data-qopt="${esc(data.id)}" data-val="${esc(opt)}">${esc(opt)}</button>`)
+      .map((opt) => `<button type="button" class="quick-chip" data-qopt="${esc(data.id)}" data-val="${esc(opt)}"${disabled}>${esc(opt)}</button>`)
       .join("");
     el.innerHTML = `
       <div class="gate-head">
@@ -467,9 +641,10 @@ function appendEventNode(envelope) {
       <div style="font-size:13px">${esc(data.question)}</div>
       ${opts ? `<div class="gate-options">${opts}</div>` : ""}
       <div class="gate-input-row">
-        <input type="text" placeholder="Hoặc nhập câu trả lời của bạn..." data-qinput="${esc(data.id)}" />
-        <button type="button" class="btn-primary" data-qsend="${esc(data.id)}">Trả lời</button>
-      </div>`;
+        <input type="text" placeholder="Hoặc nhập câu trả lời của bạn..." data-qinput="${esc(data.id)}"${disabled} />
+        <button type="button" class="btn-primary" data-qsend="${esc(data.id)}"${disabled}>Trả lời</button>
+      </div>
+      ${data.resolved ? `<div class="gate-resolved-note">✓ Đã xử lý: ${esc(resolvedText)}</div>` : ""}`;
   } else if (event === "phase_start") {
     el.className = "ev-section-header";
     el.innerHTML = `<span>Pha ${esc(String(data.phase).toUpperCase())}</span><span class="ev-section-meta">${esc(data.model || "")}</span>`;
@@ -944,8 +1119,20 @@ function bindEvents() {
     });
   });
 
-  // Timeline interactive approval & clarifying question cards
+  // Timeline interactive approval, question & copy code buttons
   $("#timeline-feed").addEventListener("click", async (e) => {
+    const copyBtn = e.target.closest("[data-copy-code]");
+    if (copyBtn) {
+      const codeEl = copyBtn.closest(".md-code-block")?.querySelector("pre code");
+      if (codeEl) {
+        await navigator.clipboard.writeText(codeEl.textContent || "").catch(() => {});
+        const orig = copyBtn.textContent;
+        copyBtn.textContent = "Đã chép";
+        setTimeout(() => (copyBtn.textContent = orig), 1500);
+      }
+      return;
+    }
+
     const aprBtn = e.target.closest("[data-approve]");
     if (aprBtn) {
       const id = aprBtn.dataset.approve;
@@ -956,8 +1143,7 @@ function bindEvents() {
           method: "POST",
           body: JSON.stringify({ decision }),
         });
-        card.classList.add("resolved");
-        card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        markGateCardResolved(card, decision);
       } catch (err) {
         toast(err.message, 3000);
       }
@@ -974,8 +1160,7 @@ function bindEvents() {
           method: "POST",
           body: JSON.stringify({ answer }),
         });
-        card.classList.add("resolved");
-        card.querySelectorAll("button, input").forEach((el) => (el.disabled = true));
+        markGateCardResolved(card, answer);
       } catch (err) {
         toast(err.message, 3000);
       }
@@ -994,8 +1179,7 @@ function bindEvents() {
           method: "POST",
           body: JSON.stringify({ answer }),
         });
-        card.classList.add("resolved");
-        card.querySelectorAll("button, input").forEach((el) => (el.disabled = true));
+        markGateCardResolved(card, answer);
       } catch (err) {
         toast(err.message, 3000);
       }
@@ -1136,6 +1320,7 @@ function bindEvents() {
       await api(`/api/workspaces/${delBtn.dataset.delWs}`, { method: "DELETE" });
       await loadState();
       await refreshSnapshot();
+      if (!state.running) await loadWorkspaceChat();
       toast("Đã gỡ workspace khỏi danh sách (tệp trên ổ đĩa vẫn giữ nguyên).");
       return;
     }
@@ -1148,6 +1333,7 @@ function bindEvents() {
     state.activeWorkspaceId = item.dataset.wsId;
     renderWorkspaces();
     await refreshSnapshot();
+    if (!state.running) await loadWorkspaceChat();
   });
 
   // Add workspace modal
@@ -1173,6 +1359,7 @@ function bindEvents() {
       await loadState();
       state.activeWorkspaceId = ws.id;
       await refreshSnapshot();
+      if (!state.running) await loadWorkspaceChat();
       toast(`Đã chuyển sang workspace "${ws.name}"`);
     } catch (err) {
       $("#ws-form-error").textContent = err.message;

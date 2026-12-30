@@ -16,6 +16,7 @@ jobs:
   build-desktop:
     name: Build ${{ matrix.os_label }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from harness.config import HarnessConfig, RoleModelConfig
+from harness.config import HarnessConfig, RoleModelConfig, _load_dotenv_if_present
 
 PROVIDER_ENV_KEYS: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
@@ -58,6 +58,7 @@ class StudioPersistedState(BaseModel):
     workspaces: list[WorkspaceEntry] = Field(default_factory=list)
     disabled_plugins: list[str] = Field(default_factory=list)
     permission_mode: str = "ask_dangerous"
+    config_overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 class StudioRegistry:
@@ -68,11 +69,35 @@ class StudioRegistry:
         self.state_path = self.base_dir / ".harness" / "studio_state.json"
         self.config_path = self.base_dir / "harness.toml"
         self.env_path = self.base_dir / ".env"
+        _load_dotenv_if_present(self.env_path)
         self.config: HarnessConfig = HarnessConfig.load(
             self.config_path if self.config_path.exists() else None
         )
         self.state: StudioPersistedState = self._load_state()
+        self._apply_saved_config_overrides()
         self._bootstrap_default_workspaces()
+
+    def _apply_saved_config_overrides(self) -> None:
+        overrides = self.state.config_overrides
+        if not isinstance(overrides, dict) or not overrides:
+            return
+        try:
+            if isinstance(overrides.get("roles"), dict):
+                for role_name in ("planner", "initializer", "generator", "evaluator"):
+                    if role_name in overrides["roles"]:
+                        rcfg = RoleModelConfig.model_validate(overrides["roles"][role_name])
+                        setattr(self.config.roles, role_name, rcfg)
+            if isinstance(overrides.get("harness"), dict):
+                merged_h = {**self.config.harness.model_dump(), **overrides["harness"]}
+                self.config.harness = self.config.harness.__class__.model_validate(merged_h)
+            if isinstance(overrides.get("rubric"), dict):
+                merged_r = {**self.config.rubric.model_dump(), **overrides["rubric"]}
+                self.config.rubric = self.config.rubric.__class__.model_validate(merged_r)
+            if isinstance(overrides.get("loop"), dict):
+                merged_l = {**self.config.loop.model_dump(), **overrides["loop"]}
+                self.config.loop = self.config.loop.__class__.model_validate(merged_l)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _load_state(self) -> StudioPersistedState:
         if self.state_path.exists():
@@ -269,6 +294,21 @@ class StudioRegistry:
         if isinstance(payload.get("loop"), dict):
             merged_l = {**self.config.loop.model_dump(), **payload["loop"]}
             self.config.loop = self.config.loop.__class__.model_validate(merged_l)
+
+        if "permission_mode" in payload and str(payload["permission_mode"]).strip() in (
+            "auto",
+            "ask_dangerous",
+            "ask_all",
+        ):
+            self.state.permission_mode = str(payload["permission_mode"]).strip()
+
+        self.state.config_overrides = {
+            "roles": self.config.roles.model_dump(),
+            "harness": self.config.harness.model_dump(),
+            "rubric": self.config.rubric.model_dump(),
+            "loop": self.config.loop.model_dump(),
+        }
+        self._save_state()
 
         return self.public_settings()
 

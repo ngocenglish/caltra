@@ -53,12 +53,12 @@ User Goal + HARNESS.md / CLAUDE.md (.harness/rules/*.md)
 
 ## 2. Chạy Desktop App (Windows, macOS, Linux) hoặc CLI
 
-### Desktop App — **Caltra v0.4.0** (Electron + PyInstaller runtime)
-- **Windows:** `apps/desktop/dist/Caltra-0.4.0-Setup-win-x64.exe` & `Caltra-0.4.0-Portable-win-x64.exe`
-- **macOS:** `Caltra-0.4.0-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
-- **Linux:** `Caltra-0.4.0-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
+### Desktop App — **Caltra v0.4.1** (Electron + PyInstaller runtime)
+- **Windows:** `apps/desktop/dist/Caltra-0.4.1-Setup-win-x64.exe` & `Caltra-0.4.1-Portable-win-x64.exe`
+- **macOS:** `Caltra-0.4.1-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
+- **Linux:** `Caltra-0.4.1-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
 
-**Nâng cấp v0.4.0:**
+**Nâng cấp v0.4.1:**
 - **Chat tương tác nhiều lượt + Human-in-the-Loop ApprovalGate:** Hỗ trợ chế độ `Chat` mặc định giữ ngữ cảnh hội thoại, đính kèm ảnh/tệp (upload, kéo-thả, dán Ctrl+V), phê duyệt tool (`Cho phép` / `Cho phép cả phiên` / `Từ chối`) và câu hỏi xác nhận `ask_user`.
 - **Diff Viewer, Embedded Terminal & Kéo giãn 3 cột:** Xem unified diff tô màu `+`/`-`, chạy lệnh sandbox ngay trong tab `Terminal` của Inspector, kéo thanh ngăn cột trái/phải.
 - **Dynamic Plugin System:** Bật/tắt 4 plugin tích hợp sẵn (`git-inspector`, `strict-security`, `ui-craft`, `test-first-tdd`) hoặc tạo plugin JSON tùy chỉnh tại `.harness/plugins/`.

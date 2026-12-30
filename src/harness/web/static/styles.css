@@ -1160,6 +1160,24 @@ code {
   cursor: pointer;
 }
 .appearance-btn.active { border-color: var(--brand-primary); color: var(--label-primary); background: var(--bg-active); }
+.endpoint-status {
+  margin-top: 8px;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 0.5px solid var(--border-l2);
+}
+.endpoint-status.ok { background: var(--state-success-soft); color: var(--state-success); }
+.endpoint-status.err { background: var(--state-error-soft); color: var(--state-error); }
+.discovered-models {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--label-secondary);
+}
 .form-error { color: var(--state-error); font-size: 12.5px; margin: 0; }
 
 .toast {

@@ -5,10 +5,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 
 from harness.config import HarnessConfig
-from harness.web.registry import StudioRegistry
+from harness.web.registry import StudioRegistry, _normalize_base_url
 from harness.web.server import LiveRunHub, _is_newer_version, create_app
 
 
@@ -109,10 +110,10 @@ def test_hub_marks_replayed_gates_resolved() -> None:
 
 
 def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
-    assert _is_newer_version("0.4.4", "0.4.3") is True
-    assert _is_newer_version("v0.5.0", "0.4.3") is True
-    assert _is_newer_version("0.4.3", "0.4.3") is False
-    assert _is_newer_version("0.3.9", "0.4.3") is False
+    assert _is_newer_version("0.4.5", "0.4.4") is True
+    assert _is_newer_version("v0.5.0", "0.4.4") is True
+    assert _is_newer_version("0.4.4", "0.4.4") is False
+    assert _is_newer_version("0.3.9", "0.4.4") is False
 
     app = create_app(base_dir=tmp_path)
     client = TestClient(app)
@@ -120,9 +121,11 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
     html = client.get("/").text
     assert "btn-quick-demo" not in html
     assert 'data-mode="demo"' not in html
+    assert 'id="url-openai"' in html
+    assert 'id="btn-test-openai"' in html
 
     state = client.get("/api/state").json()
-    assert state["version"] == "0.4.3"
+    assert state["version"] == "0.4.4"
     assert all(c["mode"] != "demo" for c in state["slash_commands"])
 
     bad_demo = client.post("/api/runs/start", json={"mode": "demo", "goal": "anything"})
@@ -130,4 +133,52 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
 
     upd = client.get("/api/updates/check")
     assert upd.status_code == 200
-    assert upd.json()["current_version"] == "0.4.3"
+    assert upd.json()["current_version"] == "0.4.4"
+
+
+def test_openai_compatible_url_normalization_and_endpoint_tester(
+    tmp_path: Path, monkeypatch
+) -> None:
+    assert _normalize_base_url("qwen.example.vn/v1/") == "https://qwen.example.vn/v1"
+    assert _normalize_base_url("localhost:8000/v1") == "http://localhost:8000/v1"
+    assert _normalize_base_url("https://api.openai.com/v1") == "https://api.openai.com/v1"
+
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    reg1 = StudioRegistry(tmp_path)
+    reg1.apply_settings_update(
+        {
+            "api_keys": {"openai": "sk-custom-qwen-secret"},
+            "openai_base_url": "qwen.example.vn/v1",
+        }
+    )
+
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    reg2 = StudioRegistry(tmp_path)
+    pub = reg2.public_settings()
+    assert pub["openai_base_url"] == "https://qwen.example.vn/v1"
+    assert pub["api_keys"]["openai"]["configured"] is True
+
+    async def _fake_get(self, url, headers=None, **kwargs):
+        assert url == "https://qwen.example.vn/v1/models"
+        assert headers and headers.get("Authorization") == "Bearer sk-custom-qwen-secret"
+        return httpx.Response(
+            200,
+            json={"data": [{"id": "qwen2.5-coder-32b"}, {"id": "qwen3-30b-a3b"}]},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
+    app = create_app(base_dir=tmp_path)
+    client = TestClient(app)
+    res = client.post(
+        "/api/providers/test-openai",
+        json={"base_url": "qwen.example.vn/v1/", "api_key": ""},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["base_url"] == "https://qwen.example.vn/v1"
+    assert body["models"] == ["qwen2.5-coder-32b", "qwen3-30b-a3b"]
+    assert "sk-custom-qwen-secret" not in res.text

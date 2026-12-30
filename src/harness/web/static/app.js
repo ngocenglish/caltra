@@ -851,6 +851,9 @@ function openSettingsModal() {
     $(`#key-${prov}`).value = "";
   }
   $("#url-ollama").value = s.ollama_base_url || "http://localhost:11434/v1";
+  $("#url-openai").value = s.openai_base_url || "https://api.openai.com/v1";
+  $("#openai-test-status")?.classList.add("hidden");
+  $("#discovered-models")?.classList.add("hidden");
 
   const roleLabels = {
     planner: "Planner (Kiến trúc sư)",
@@ -1380,6 +1383,68 @@ function bindEvents() {
 
   // Settings modal
   $("#btn-open-settings").addEventListener("click", openSettingsModal);
+  $("#btn-test-openai")?.addEventListener("click", async () => {
+    const btn = $("#btn-test-openai");
+    const statusEl = $("#openai-test-status");
+    const modelsEl = $("#discovered-models");
+    const baseUrl = $("#url-openai").value.trim();
+    if (!baseUrl) {
+      toast("Hãy nhập Base URL trước khi kiểm tra.");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "Đang thử...";
+    statusEl.className = "endpoint-status hidden";
+    modelsEl.classList.add("hidden");
+    try {
+      const res = await api("/api/providers/test-openai", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: baseUrl,
+          api_key: $("#key-openai").value.trim(),
+        }),
+      });
+      if (res.base_url) $("#url-openai").value = res.base_url;
+      if (res.ok) {
+        statusEl.className = "endpoint-status ok";
+        statusEl.textContent = `✓ Kết nối thành công (${res.latency_ms}ms) — tìm thấy ${res.models.length} model tại ${res.base_url}`;
+        if (res.models.length) {
+          modelsEl.innerHTML =
+            `<span>Chọn nhanh cho 4 vai:</span>` +
+            res.models
+              .map(
+                (m) =>
+                  `<button type="button" class="quick-chip" data-apply-openai-model="${esc(m)}">${esc(m)}</button>`
+              )
+              .join("");
+          modelsEl.classList.remove("hidden");
+        }
+      } else {
+        statusEl.className = "endpoint-status err";
+        statusEl.textContent = `✕ Không kết nối được: ${res.error || `HTTP ${res.status_code}`}`;
+      }
+    } catch (err) {
+      statusEl.className = "endpoint-status err";
+      statusEl.textContent = `✕ Lỗi: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Kiểm tra";
+    }
+  });
+  $("#discovered-models")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-apply-openai-model]");
+    if (!chip) return;
+    const modelId = chip.dataset.applyOpenaiModel;
+    for (const role of ["planner", "initializer", "generator", "evaluator"]) {
+      const provSel = $(`[data-role="${role}"][data-field="provider"]`);
+      const modelInp = $(`[data-role="${role}"][data-field="model"]`);
+      const thinkInp = $(`[data-role="${role}"][data-field="thinking_budget_tokens"]`);
+      if (provSel) provSel.value = "openai";
+      if (modelInp) modelInp.value = modelId;
+      if (thinkInp) thinkInp.value = "0";
+    }
+    toast(`Đã chọn "${modelId}" cho cả 4 vai — bấm Lưu cài đặt để áp dụng.`);
+  });
   $("#form-settings").addEventListener("submit", async (e) => {
     e.preventDefault();
     const roles = {};
@@ -1400,6 +1465,7 @@ function bindEvents() {
             openai: $("#key-openai").value.trim(),
           },
           ollama_base_url: $("#url-ollama").value.trim(),
+          openai_base_url: $("#url-openai").value.trim(),
           roles,
           harness: {
             negotiate_sprint_contracts: $("#tog-negotiate").checked,

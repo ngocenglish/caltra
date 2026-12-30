@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -44,9 +45,9 @@ from harness.session.events import (
 )
 from harness.tools.base import SandboxViolationError, resolve_jailed_path
 from harness.tools.shell import execute_guarded_command
-from harness.web.registry import StudioRegistry
+from harness.web.registry import StudioRegistry, _normalize_base_url
 
-APP_VERSION = "0.4.3"
+APP_VERSION = "0.4.4"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 
@@ -109,6 +110,11 @@ class WorkspaceUpdateRequest(BaseModel):
 class RuleWriteRequest(BaseModel):
     filename: str
     content: str
+
+
+class ProviderTestRequest(BaseModel):
+    base_url: str
+    api_key: str = ""
 
 
 class LiveRunHub:
@@ -461,6 +467,63 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
             return {"ok": True, "settings": updated}
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/providers/test-openai")
+    async def test_openai_endpoint(req: ProviderTestRequest) -> dict[str, Any]:
+        normalized = _normalize_base_url(req.base_url)
+        if not normalized:
+            raise HTTPException(status_code=400, detail="Hãy nhập Base URL của endpoint.")
+
+        api_key = req.api_key.strip() or os.getenv("OPENAI_API_KEY", "").strip()
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        models_url = f"{normalized}/models"
+        started = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                resp = await client.get(models_url, headers=headers)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            if resp.status_code >= 400:
+                snippet = resp.text[:200].replace(api_key, "***") if api_key else resp.text[:200]
+                return {
+                    "ok": False,
+                    "base_url": normalized,
+                    "status_code": resp.status_code,
+                    "latency_ms": latency_ms,
+                    "models": [],
+                    "error": f"HTTP {resp.status_code}: {snippet}",
+                }
+            payload = resp.json() if resp.content else {}
+            found: list[str] = []
+            for item in payload.get("data") or []:
+                if isinstance(item, dict) and item.get("id"):
+                    found.append(str(item["id"]))
+            for item in payload.get("models") or []:
+                if isinstance(item, dict) and (item.get("id") or item.get("name")):
+                    found.append(str(item.get("id") or item.get("name")))
+            unique_models = sorted(dict.fromkeys(found))
+            return {
+                "ok": True,
+                "base_url": normalized,
+                "status_code": resp.status_code,
+                "latency_ms": latency_ms,
+                "models": unique_models,
+            }
+        except Exception as exc:  # noqa: BLE001
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            msg = str(exc)
+            if api_key:
+                msg = msg.replace(api_key, "***")
+            return {
+                "ok": False,
+                "base_url": normalized,
+                "status_code": 0,
+                "latency_ms": latency_ms,
+                "models": [],
+                "error": msg,
+            }
 
     # ------------------------------------------------------------------
     # Installed Skills Catalog (Plugins & Skills Hub)

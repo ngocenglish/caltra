@@ -261,12 +261,12 @@ class StudioRegistry:
                     self._upsert_dotenv(env_name, cleaned)
 
         if "ollama_base_url" in payload and str(payload["ollama_base_url"]).strip():
-            url = str(payload["ollama_base_url"]).strip()
+            url = _normalize_base_url(str(payload["ollama_base_url"]))
             os.environ["OLLAMA_BASE_URL"] = url
             self._upsert_dotenv("OLLAMA_BASE_URL", url)
 
         if "openai_base_url" in payload and str(payload["openai_base_url"]).strip():
-            url = str(payload["openai_base_url"]).strip()
+            url = _normalize_base_url(str(payload["openai_base_url"]))
             os.environ["OPENAI_BASE_URL"] = url
             self._upsert_dotenv("OPENAI_BASE_URL", url)
 
@@ -322,3 +322,15 @@ class StudioRegistry:
         if not found and value is not None:
             new_lines.append(f"{key}={value}")
         self.env_path.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")
+
+
+def _normalize_base_url(raw: str) -> str:
+    """Trim whitespace/trailing slashes and prepend https:// (or http:// for localhost) if missing."""
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    if not cleaned.startswith(("http://", "https://")):
+        low = cleaned.lower()
+        scheme = "http://" if low.startswith(("localhost", "127.0.0.1", "0.0.0.0", "[::1]")) else "https://"
+        cleaned = f"{scheme}{cleaned}"
+    return cleaned

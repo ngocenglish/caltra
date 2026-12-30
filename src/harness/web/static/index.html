@@ -376,13 +376,22 @@
         </div>
 
         <div class="settings-section">
-          <h4>API Keys (lưu cục bộ, áp dụng ngay)</h4>
+          <h4>API Keys &amp; Endpoint (lưu cục bộ, áp dụng ngay)</h4>
           <div class="key-grid">
             <label class="field"><span>Anthropic <em id="status-key-anthropic"></em></span><input type="password" id="key-anthropic" placeholder="sk-ant-..." autocomplete="off" /></label>
             <label class="field"><span>Gemini <em id="status-key-gemini"></em></span><input type="password" id="key-gemini" placeholder="AIza..." autocomplete="off" /></label>
-            <label class="field"><span>OpenAI <em id="status-key-openai"></em></span><input type="password" id="key-openai" placeholder="sk-..." autocomplete="off" /></label>
+            <label class="field"><span>OpenAI / Custom API Key <em id="status-key-openai"></em></span><input type="password" id="key-openai" placeholder="sk-..." autocomplete="off" /></label>
+            <div class="field">
+              <span>OpenAI-Compatible Base URL</span>
+              <div class="input-with-btn">
+                <input type="text" id="url-openai" placeholder="https://qwen.example.vn/v1" />
+                <button type="button" class="btn-subtle" id="btn-test-openai">Kiểm tra</button>
+              </div>
+            </div>
             <label class="field"><span>Ollama Base URL</span><input type="text" id="url-ollama" placeholder="http://localhost:11434/v1" /></label>
           </div>
+          <div class="endpoint-status hidden" id="openai-test-status"></div>
+          <div class="discovered-models hidden" id="discovered-models"></div>
         </div>
 
         <div class="settings-section">
@@ -416,7 +425,7 @@
         <div class="settings-section">
           <h4>Giấy phép &amp; Mã nguồn mở (MIT License)</h4>
           <details class="feat-card">
-            <summary><span class="feat-title">MIT License — Caltra v0.4.3</span></summary>
+            <summary><span class="feat-title">MIT License — Caltra v0.4.4</span></summary>
             <pre class="code-box" id="license-mit-text" style="margin-top:8px">Đang tải...</pre>
           </details>
           <details class="feat-card" style="margin-top:8px">

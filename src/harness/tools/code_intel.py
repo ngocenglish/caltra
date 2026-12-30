@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.config import SandboxConfig
+from harness.memory.repo_index import RepoIndex
 from harness.tools.base import SandboxViolationError, ToolRegistry, resolve_jailed_path
 from harness.tools.lsp_client import (
     LSPClient,
@@ -285,4 +286,52 @@ def register_code_intel_tools(
             "required": ["action"],
         },
         handler=_lsp_query,
+    )
+
+    async def _repo_map(args: dict[str, Any]) -> str:
+        max_files = max(1, min(100, int(args.get("max_files") or 25)))
+        return RepoIndex(root).build_repo_map(max_files=max_files)
+
+    registry.register(
+        name="repo_map",
+        description=(
+            "Build/refresh the SQLite AST symbol graph and return the top PageRank-ranked "
+            "source files with their exported classes/functions."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "max_files": {"type": "integer", "description": "Maximum ranked files to show (default 25)"}
+            },
+        },
+        handler=_repo_map,
+    )
+
+    async def _semantic_search(args: dict[str, Any]) -> str:
+        query = str(args["query"])
+        top_k = max(1, min(30, int(args.get("top_k") or 8)))
+        hits = RepoIndex(root).hybrid_search(query, top_k=top_k)
+        if not hits:
+            return f"No relevant files matched '{query}'."
+        lines = [
+            f"- {h['path']} (score={h['score']} | syms={', '.join(h['symbols'][:5]) or '-'}): {h['snippet']}"
+            for h in hits
+        ]
+        return "\n".join(lines)
+
+    registry.register(
+        name="semantic_search",
+        description=(
+            "Hybrid codebase search blending FTS5 BM25, TF-IDF cosine similarity, and PageRank centrality "
+            "to locate relevant modules and symbols quickly."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Natural-language or symbol query"},
+                "top_k": {"type": "integer", "description": "Maximum results (default 8)"},
+            },
+            "required": ["query"],
+        },
+        handler=_semantic_search,
     )

@@ -331,6 +331,15 @@
             </form>
           </div>
           <div class="env-card">
+            <h3>Tác vụ định kỳ (Scheduler)</h3>
+            <div id="env-schedule-list" class="mem-list"></div>
+            <form id="form-add-schedule" class="mem-add-form">
+              <input type="text" id="sched-prompt-input" placeholder="Lệnh chạy định kỳ (vd: chạy pytest)..." required />
+              <input type="number" id="sched-interval-input" min="1" value="60" style="width:68px" title="Chu kỳ (phút)" />
+              <button type="submit" class="btn-subtle">Đặt lịch</button>
+            </form>
+          </div>
+          <div class="env-card">
             <h3>Sprint Contract mới nhất</h3>
             <pre class="code-box" id="env-contract-json">(chưa ký hợp đồng)</pre>
           </div>
@@ -442,8 +451,10 @@
         </div>
 
         <div class="settings-section">
-          <h4>Container Sandbox (Docker cô lập tùy chọn)</h4>
+          <h4>Sandbox cô lập (OS Sandbox &amp; Docker tùy chọn)</h4>
           <div class="toggles-grid">
+            <label class="check-row"><input type="checkbox" id="tog-os-sandbox" /><span>Bật OS Sandbox tích hợp không cần Docker <em id="os-sandbox-note"></em></span></label>
+            <label class="check-row"><input type="checkbox" id="tog-os-net-off" /><span>Chặn mạng ngoài trong OS Sandbox (macOS/Linux)</span></label>
             <label class="check-row"><input type="checkbox" id="tog-docker-sandbox" /><span>Chạy lệnh shell trong container Docker <em id="docker-avail-note"></em></span></label>
             <label class="check-row"><input type="checkbox" id="tog-docker-net-off" /><span>Chặn mạng ngoài container (<code>--network=none</code>)</span></label>
             <label class="field"><span>Docker Image</span><input type="text" id="docker-image-input" placeholder="python:3.12-slim" /></label>
@@ -465,7 +476,7 @@
         <div class="settings-section">
           <h4>Giấy phép &amp; Mã nguồn mở (MIT License)</h4>
           <details class="feat-card">
-            <summary><span class="feat-title">MIT License — Caltra v0.6.0</span></summary>
+            <summary><span class="feat-title">MIT License — Caltra v0.7.0</span></summary>
             <pre class="code-box" id="license-mit-text" style="margin-top:8px">Đang tải...</pre>
           </details>
           <details class="feat-card" style="margin-top:8px">

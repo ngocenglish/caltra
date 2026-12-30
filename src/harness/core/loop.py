@@ -12,6 +12,7 @@ Implements Anthropic's runtime controls:
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -23,8 +24,8 @@ from harness.core.approvals import ApprovalGate
 from harness.core.compaction import ContextCompactor
 from harness.core.hooks import HookEngine
 from harness.llm.base import LLMProvider
-from harness.schemas import Attachment, ChatMessage, ToolResult
-from harness.session.events import DurableSessionLog
+from harness.schemas import Attachment, ChatMessage, TokenUsage, ToolResult
+from harness.session.events import DurableSessionLog, estimate_cost_usd
 from harness.tools.base import ToolRegistry
 
 EventCallback = Callable[[str, dict[str, Any]], None]
@@ -46,6 +47,9 @@ class SessionResult:
     total_output_tokens: int = 0
     total_thinking_tokens: int = 0
     total_cached_input_tokens: int = 0
+    avg_ttft_ms: float = 0.0
+    avg_tps: float = 0.0
+    duration_ms: int = 0
     stopped_reason: str = "completed"
     log_file: Path | None = None
     transcript: list[ChatMessage] = field(default_factory=list)
@@ -131,15 +135,53 @@ class AgentLoop:
         cumulative_cached = 0
         compactions = 0
         recent_signatures: list[str] = []
+        session_started = time.perf_counter()
+        ttft_samples: list[float] = []
+        tps_samples: list[float] = []
+
+        async def _complete(
+            *,
+            completed: bool,
+            turns: int,
+            reason: str,
+            terminal_name: str | None = None,
+            terminal_payload: dict[str, Any] | None = None,
+            final_text: str = "",
+        ) -> SessionResult:
+            return await self._finish(
+                durable_log=durable_log,
+                session_id=session_id,
+                completed=completed,
+                turns=turns,
+                compactions=compactions,
+                in_tok=cumulative_in,
+                out_tok=cumulative_out,
+                think_tok=cumulative_think,
+                cached_tok=cumulative_cached,
+                avg_ttft_ms=round(sum(ttft_samples) / len(ttft_samples), 1) if ttft_samples else 0.0,
+                avg_tps=round(sum(tps_samples) / len(tps_samples), 1) if tps_samples else 0.0,
+                duration_ms=int((time.perf_counter() - session_started) * 1000),
+                reason=reason,
+                messages=messages,
+                terminal_name=terminal_name,
+                terminal_payload=terminal_payload,
+                final_text=final_text,
+            )
 
         for turn in range(1, self.loop_cfg.max_turns_per_session + 1):
             self._emit("turn_start", {"role": self.role_name, "turn": turn})
+            turn_started = time.perf_counter()
+            first_delta_at: list[float] = []
 
             def _on_text(piece: str) -> None:
+                if not first_delta_at and piece:
+                    first_delta_at.append(time.perf_counter())
                 if self.role_name == "chat":
                     self._emit("assistant_delta", {"delta": piece})
 
             def _on_thinking(piece: str) -> None:
+                if not first_delta_at and piece:
+                    first_delta_at.append(time.perf_counter())
                 self._emit("thinking_delta", {"role": self.role_name, "delta": piece})
 
             response = await self.provider.generate_stream(
@@ -152,6 +194,15 @@ class AgentLoop:
                 on_text_delta=_on_text,
                 on_thinking_delta=_on_thinking,
             )
+            turn_elapsed = max(0.001, time.perf_counter() - turn_started)
+            ttft_ms = (
+                (first_delta_at[0] - turn_started) * 1000.0
+                if first_delta_at
+                else turn_elapsed * 1000.0
+            )
+            ttft_samples.append(max(0.1, round(ttft_ms, 1)))
+            if response.usage.output_tokens > 0:
+                tps_samples.append(round(response.usage.output_tokens / turn_elapsed, 1))
 
             cumulative_in += response.usage.input_tokens
             cumulative_out += response.usage.output_tokens
@@ -187,20 +238,45 @@ class AgentLoop:
                     {"role": self.role_name, "turn": turn, "content": response.content},
                 )
 
-            if not response.tool_calls:
-                return await self._finish(
-                    durable_log=durable_log,
-                    session_id=session_id,
+            # Guardrail 0: Hard Budget Cap (Cost USD / Total Tokens)
+            total_tok_now = cumulative_in + cumulative_out + cumulative_think
+            est_cost_now = estimate_cost_usd(
+                self.provider.model_name,
+                TokenUsage(
+                    input_tokens=cumulative_in,
+                    output_tokens=cumulative_out,
+                    cached_input_tokens=cumulative_cached,
+                    thinking_tokens=cumulative_think,
+                ),
+            )
+            cost_cap = self.loop_cfg.max_session_cost_usd
+            tok_cap = self.loop_cfg.max_session_total_tokens
+            if (cost_cap > 0 and est_cost_now >= cost_cap) or (
+                tok_cap > 0 and total_tok_now >= tok_cap
+            ):
+                self._emit(
+                    "budget_exceeded",
+                    {
+                        "role": self.role_name,
+                        "estimated_cost_usd": est_cost_now,
+                        "total_tokens": total_tok_now,
+                        "max_session_cost_usd": cost_cap,
+                        "max_session_total_tokens": tok_cap,
+                    },
+                )
+                return await _complete(
                     completed=False,
                     final_text=response.content,
                     turns=turn,
-                    compactions=compactions,
-                    in_tok=cumulative_in,
-                    out_tok=cumulative_out,
-                    think_tok=cumulative_think,
-                    cached_tok=cumulative_cached,
+                    reason="budget_cap_reached",
+                )
+
+            if not response.tool_calls:
+                return await _complete(
+                    completed=False,
+                    final_text=response.content,
+                    turns=turn,
                     reason="end_turn_without_submission",
-                    messages=messages,
                 )
 
             tool_results: list[ToolResult] = []
@@ -295,21 +371,13 @@ class AgentLoop:
                 durable_log.append("tool_results", {"turn": turn, "message": tool_msg.model_dump()})
 
             if terminal_name is not None and terminal_payload is not None:
-                return await self._finish(
-                    durable_log=durable_log,
-                    session_id=session_id,
+                return await _complete(
                     completed=True,
                     terminal_name=terminal_name,
                     terminal_payload=terminal_payload,
                     final_text=response.content,
                     turns=turn,
-                    compactions=compactions,
-                    in_tok=cumulative_in,
-                    out_tok=cumulative_out,
-                    think_tok=cumulative_think,
-                    cached_tok=cumulative_cached,
                     reason="terminal_submission",
-                    messages=messages,
                 )
 
             # Guardrail A: Thrashing loop detector
@@ -352,33 +420,17 @@ class AgentLoop:
                     "context_ceiling_reached",
                     {"role": self.role_name, "input_tokens": response.usage.input_tokens},
                 )
-                return await self._finish(
-                    durable_log=durable_log,
-                    session_id=session_id,
+                return await _complete(
                     completed=False,
                     final_text=response.content,
                     turns=turn,
-                    compactions=compactions,
-                    in_tok=cumulative_in,
-                    out_tok=cumulative_out,
-                    think_tok=cumulative_think,
-                    cached_tok=cumulative_cached,
-                    reason="context_budget_exceeded",
-                    messages=messages,
+                    reason="context_ceiling_reached",
                 )
 
-        return await self._finish(
-            durable_log=durable_log,
-            session_id=session_id,
+        return await _complete(
             completed=False,
             turns=self.loop_cfg.max_turns_per_session,
-            compactions=compactions,
-            in_tok=cumulative_in,
-            out_tok=cumulative_out,
-            think_tok=cumulative_think,
-            cached_tok=cumulative_cached,
             reason="max_turns_exceeded",
-            messages=messages,
         )
 
     async def _finish(
@@ -393,6 +445,9 @@ class AgentLoop:
         out_tok: int,
         think_tok: int,
         cached_tok: int = 0,
+        avg_ttft_ms: float = 0.0,
+        avg_tps: float = 0.0,
+        duration_ms: int = 0,
         reason: str,
         messages: list[ChatMessage],
         terminal_name: str | None = None,
@@ -422,6 +477,9 @@ class AgentLoop:
             total_output_tokens=out_tok,
             total_thinking_tokens=think_tok,
             total_cached_input_tokens=cached_tok,
+            avg_ttft_ms=avg_ttft_ms,
+            avg_tps=avg_tps,
+            duration_ms=duration_ms,
             stopped_reason=reason,
             log_file=durable_log.path if durable_log else None,
             transcript=messages,

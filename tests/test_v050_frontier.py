@@ -265,7 +265,7 @@ async def test_web_tools_ssrf_guard_github_pr_gate_and_acp_server(tmp_path: Path
 
     init_resp = await acp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
     assert init_resp["result"]["serverInfo"]["name"] == "caltra-acp"
-    assert init_resp["result"]["serverInfo"]["version"] == "0.6.0"
+    assert init_resp["result"]["serverInfo"]["version"] == "0.7.0"
 
     sess_resp = await acp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"title": "IDE"}})
     sid = sess_resp["result"]["id"]

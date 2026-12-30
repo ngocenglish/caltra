@@ -418,6 +418,7 @@ async function refreshSnapshot() {
     if ($("#term-cwd")) $("#term-cwd").textContent = snap.workspace?.path || "-";
     loadPlugins();
     refreshDiff();
+    loadSchedules();
   } catch (err) {
     toast(`Không đọc được workspace: ${err.message}`);
   }
@@ -450,26 +451,73 @@ function renderDiff(diff) {
   }
   listEl.innerHTML = diff.files
     .map((f) => {
-      const linesHtml = String(f.patch || "")
-        .split("\n")
-        .map((ln) => {
-          let cls = "ctx";
-          if (ln.startsWith("@@")) cls = "hunk";
-          else if (ln.startsWith("+") && !ln.startsWith("+++")) cls = "add";
-          else if (ln.startsWith("-") && !ln.startsWith("---")) cls = "del";
-          return `<div class="diff-line ${cls}">${esc(ln)}</div>`;
-        })
-        .join("");
+      const hunks = Array.isArray(f.hunks) ? f.hunks : [];
+      const bodyHtml = hunks.length
+        ? hunks
+            .map((h) => {
+              const hunkLines = (h.lines || [])
+                .map((ln) => {
+                  let cls = "ctx";
+                  if (ln.startsWith("@@")) cls = "hunk";
+                  else if (ln.startsWith("+") && !ln.startsWith("+++")) cls = "add";
+                  else if (ln.startsWith("-") && !ln.startsWith("---")) cls = "del";
+                  return `<div class="diff-line ${cls}">${esc(ln)}</div>`;
+                })
+                .join("");
+              const actionBar =
+                f.status !== "??"
+                  ? `<span class="diff-hunk-actions"><button type="button" class="text-action" data-hunk-action="stage" data-hunk-path="${esc(f.path)}" data-hunk-idx="${h.index}">Chấp nhận</button><button type="button" class="text-action" data-hunk-action="discard" data-hunk-path="${esc(f.path)}" data-hunk-idx="${h.index}">Bỏ</button></span>`
+                  : "";
+              return `<div class="diff-hunk-block"><div class="diff-hunk-head"><span class="mono-sm">Hunk #${h.index + 1} (+${h.added}/-${h.removed})</span>${actionBar}</div><div class="diff-patch">${hunkLines}</div></div>`;
+            })
+            .join("")
+        : `<div class="diff-patch">${String(f.patch || "")
+            .split("\n")
+            .map((ln) => {
+              let cls = "ctx";
+              if (ln.startsWith("@@")) cls = "hunk";
+              else if (ln.startsWith("+") && !ln.startsWith("+++")) cls = "add";
+              else if (ln.startsWith("-") && !ln.startsWith("---")) cls = "del";
+              return `<div class="diff-line ${cls}">${esc(ln)}</div>`;
+            })
+            .join("")}</div>`;
       return `
         <details class="diff-file-card" open>
           <summary>
             <span><span class="badge neutral">${esc(f.status)}</span> ${esc(f.path)}</span>
             <span><span class="diff-stat-add">+${f.added}</span><span class="diff-stat-del">-${f.removed}</span></span>
           </summary>
-          <div class="diff-patch">${linesHtml}</div>
+          ${bodyHtml}
         </details>`;
     })
     .join("");
+}
+
+async function loadSchedules() {
+  const host = $("#env-schedule-list");
+  if (!host) return;
+  try {
+    const jobs = await api("/api/schedules");
+    host.innerHTML = jobs.length
+      ? jobs
+          .map(
+            (j) => `
+          <div class="mem-item">
+            <div class="mem-item-text">
+              <span class="badge ${j.enabled ? "passing" : "neutral"}">${j.interval_minutes}m · ${esc(j.last_status)}</span>
+              <div>${esc(j.prompt)}</div>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="text-action" data-toggle-sched="${esc(j.id)}">${j.enabled ? "Tạm dừng" : "Bật"}</button>
+              <button type="button" class="text-action" data-del-sched="${esc(j.id)}">✕</button>
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<div class="empty-note">Chưa có tác vụ định kỳ nào.</div>`;
+  } catch {
+    /* ignore */
+  }
 }
 
 function ansiToHtml(raw) {
@@ -591,6 +639,7 @@ async function execTerminal(rawCmd) {
     state.termHistory.push(cmd);
     state.termHistoryIdx = state.termHistory.length;
     refreshDiff();
+    loadSchedules();
   } catch (err) {
     toast(err.message, 3500);
   }
@@ -740,6 +789,8 @@ function handleIncomingEvent(envelope) {
     if (cnt) toast(`Đã ghi nhớ ${cnt} quy ước mới cho phiên sau.`);
     refreshSnapshot();
     return;
+  } else if (event === "budget_exceeded") {
+    toast("Đã chạm trần ngân sách phiên (cost/token cap).");
   } else if (event === "phase_complete" || event === "sprint_passed" || event === "sprint_rejected" || event === "tool_call") {
     if (event === "tool_call") {
       if ($("#ipane-diff")?.classList.contains("active")) refreshDiff();
@@ -1042,7 +1093,9 @@ function renderInspector() {
     <div class="metric-box"><span>Phiên chạy</span><strong>${t.sessions || 0}</strong></div>
     <div class="metric-box"><span>Ước tính chi phí</span><strong>$${Number(t.total_estimated_cost_usd || 0).toFixed(4)}</strong></div>
     <div class="metric-box"><span>Input / Output</span><strong>${((t.total_input_tokens || 0) + (t.total_output_tokens || 0)).toLocaleString()}</strong></div>
-    <div class="metric-box"><span>Thinking tokens</span><strong>${(t.total_thinking_tokens || 0).toLocaleString()}</strong></div>`;
+    <div class="metric-box"><span>Cache Hit</span><strong>${Number(t.cache_hit_ratio_pct || 0).toFixed(1)}%</strong></div>
+    <div class="metric-box"><span>TTFT trung bình</span><strong>${Number(t.avg_ttft_ms || 0).toFixed(0)} ms</strong></div>
+    <div class="metric-box"><span>Tốc độ (TPS)</span><strong>${Number(t.avg_tps || 0).toFixed(1)} tok/s</strong></div>`;
 
   $("#telemetry-list").innerHTML = (s.telemetry_entries || [])
     .slice()
@@ -1177,6 +1230,12 @@ function openSettingsModal() {
   $("#tog-git").checked = Boolean(s.harness?.auto_git_commit);
 
   if ($("#tog-docker-sandbox")) {
+    if ($("#tog-os-sandbox")) $("#tog-os-sandbox").checked = Boolean(s.sandbox?.use_os_sandbox);
+    if ($("#tog-os-net-off")) $("#tog-os-net-off").checked = s.sandbox?.os_sandbox_block_network !== false;
+    if ($("#os-sandbox-note")) {
+      const b = s.sandbox?.os_sandbox_backend || "none";
+      $("#os-sandbox-note").textContent = b !== "none" ? `(${b})` : "(không hỗ trợ)";
+    }
     $("#tog-docker-sandbox").checked = Boolean(s.sandbox?.use_docker_sandbox);
     $("#tog-docker-net-off").checked = s.sandbox?.docker_network_disabled !== false;
     $("#docker-image-input").value = s.sandbox?.docker_image || "python:3.12-slim";
@@ -1551,6 +1610,24 @@ function bindEvents() {
 
   // Diff & Terminal controls
   $("#btn-refresh-diff")?.addEventListener("click", refreshDiff);
+  $("#diff-files-list")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-hunk-action]");
+    if (!btn || !state.activeWorkspaceId) return;
+    try {
+      const res = await api(`/api/workspaces/${state.activeWorkspaceId}/diff/hunk`, {
+        method: "POST",
+        body: JSON.stringify({
+          path: btn.dataset.hunkPath,
+          hunk_index: Number(btn.dataset.hunkIdx),
+          action: btn.dataset.hunkAction,
+        }),
+      });
+      if (res.diff) renderDiff(res.diff);
+      toast(btn.dataset.hunkAction === "stage" ? "Đã chấp nhận (stage) hunk." : "Đã bỏ thay đổi hunk.");
+    } catch (err) {
+      toast(err.message);
+    }
+  });
   $("#btn-term-interrupt")?.addEventListener("click", () => {
     if (state.termWs && state.termWs.readyState === WebSocket.OPEN) {
       state.termWs.send(JSON.stringify({ type: "interrupt" }));
@@ -1850,6 +1927,8 @@ function bindEvents() {
             auto_git_commit: $("#tog-git").checked,
           },
           sandbox: {
+            use_os_sandbox: $("#tog-os-sandbox") ? $("#tog-os-sandbox").checked : false,
+            os_sandbox_block_network: $("#tog-os-net-off") ? $("#tog-os-net-off").checked : true,
             use_docker_sandbox: $("#tog-docker-sandbox") ? $("#tog-docker-sandbox").checked : false,
             docker_network_disabled: $("#tog-docker-net-off") ? $("#tog-docker-net-off").checked : true,
             docker_image: $("#docker-image-input")?.value.trim() || "python:3.12-slim",
@@ -1997,6 +2076,39 @@ function bindEvents() {
     });
     await refreshSnapshot();
     toast("Đã xoá ghi nhớ.");
+  });
+  $("#form-add-schedule")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.activeWorkspaceId) return;
+    const prompt = $("#sched-prompt-input")?.value.trim();
+    const interval = Number($("#sched-interval-input")?.value || 60);
+    if (!prompt) return;
+    await api("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        name: prompt.slice(0, 40),
+        workspace_id: state.activeWorkspaceId,
+        prompt,
+        mode: "chat",
+        interval_minutes: interval,
+      }),
+    });
+    $("#sched-prompt-input").value = "";
+    await loadSchedules();
+    toast("Đã đặt lịch tác vụ định kỳ.");
+  });
+  $("#env-schedule-list")?.addEventListener("click", async (e) => {
+    const tog = e.target.closest("[data-toggle-sched]");
+    if (tog) {
+      await api(`/api/schedules/${encodeURIComponent(tog.dataset.toggleSched)}/toggle`, { method: "POST" });
+      await loadSchedules();
+      return;
+    }
+    const del = e.target.closest("[data-del-sched]");
+    if (del) {
+      await api(`/api/schedules/${encodeURIComponent(del.dataset.delSched)}`, { method: "DELETE" });
+      await loadSchedules();
+    }
   });
   $("#btn-new-rule").addEventListener("click", () => {
     $("#rule-filename").value = "";

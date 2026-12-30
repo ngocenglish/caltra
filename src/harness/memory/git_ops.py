@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
+from typing import Any, Literal
 
 
 class GitCheckpointManager:
@@ -141,3 +142,82 @@ class GitCheckpointManager:
         self._git("worktree", "prune")
         if branch_name:
             self._git("branch", "-D", branch_name)
+
+
+def parse_unified_diff_hunks(patch_text: str) -> list[dict[str, Any]]:
+    """Split a file unified diff into independently applicable single-hunk patches."""
+    lines = patch_text.splitlines()
+    file_headers: list[str] = []
+    hunks: list[dict[str, Any]] = []
+    current_lines: list[str] | None = None
+    current_header = ""
+
+    for ln in lines:
+        if ln.startswith("@@ "):
+            if current_lines is not None:
+                hunks.append(_finalize_hunk(len(hunks), current_header, file_headers, current_lines))
+            current_header = ln
+            current_lines = [ln]
+        elif current_lines is not None:
+            current_lines.append(ln)
+        else:
+            file_headers.append(ln)
+
+    if current_lines is not None:
+        hunks.append(_finalize_hunk(len(hunks), current_header, file_headers, current_lines))
+    return hunks
+
+
+def _finalize_hunk(
+    idx: int, header: str, file_headers: list[str], hunk_lines: list[str]
+) -> dict[str, Any]:
+    added = sum(1 for ln in hunk_lines if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in hunk_lines if ln.startswith("-") and not ln.startswith("---"))
+    patch_body = "\n".join([*file_headers, *hunk_lines]) + "\n"
+    return {
+        "index": idx,
+        "header": header,
+        "added": added,
+        "removed": removed,
+        "lines": hunk_lines,
+        "patch": patch_body,
+    }
+
+
+def apply_hunk_action(
+    workspace_root: Path, rel_path: str, hunk_index: int, action: Literal["stage", "discard"]
+) -> tuple[bool, str]:
+    """Accept (`stage`) or reject (`discard`) a single unified-diff hunk for `rel_path`."""
+    root = workspace_root.resolve()
+    diff_res = subprocess.run(
+        ["git", "diff", "--no-color", "--", rel_path],
+        cwd=str(root),
+        capture_output=True,
+    )
+    diff_text = diff_res.stdout.decode("utf-8", errors="replace")
+    if diff_res.returncode != 0 or not diff_text.strip():
+        return False, f"No unstaged diff found for '{rel_path}'."
+
+    hunks = parse_unified_diff_hunks(diff_text)
+    if not (0 <= hunk_index < len(hunks)):
+        return False, f"Hunk index {hunk_index} out of range (0..{max(0, len(hunks) - 1)})."
+
+    patch = hunks[hunk_index]["patch"]
+    apply_cmd = ["git", "apply"]
+    if action == "stage":
+        apply_cmd.append("--cached")
+    else:
+        apply_cmd.append("-R")
+    apply_cmd.append("-")
+
+    res = subprocess.run(
+        apply_cmd,
+        cwd=str(root),
+        input=patch.encode("utf-8"),
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        out = res.stdout.decode("utf-8", errors="replace").strip()
+        return False, err or out or "git apply failed"
+    return True, f"{action}:{rel_path}#hunk-{hunk_index}"

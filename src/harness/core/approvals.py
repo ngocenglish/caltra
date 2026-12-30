@@ -27,6 +27,8 @@ SAFE_EXEMPT_TOOLS = frozenset(
         "find_symbol",
         "run_diagnostics",
         "lsp_query",
+        "repo_map",
+        "semantic_search",
         "github_pr_status",
         "list_memories",
         "remember_fact",

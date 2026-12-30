@@ -21,6 +21,15 @@ ProviderType = Literal["anthropic", "gemini", "openai", "ollama", "mock"]
 ContextStrategy = Literal["fresh_reset", "hybrid_compaction"]
 
 
+class FallbackProviderConfig(BaseModel):
+    """Backup provider/model tried automatically if the primary provider fails repeatedly."""
+
+    provider: ProviderType = "openai"
+    model: str = "gpt-4.1-mini"
+    api_key_env: str | None = None
+    base_url: str | None = None
+
+
 class RoleModelConfig(BaseModel):
     """LLM settings for a specific agent role in the harness."""
 
@@ -32,6 +41,7 @@ class RoleModelConfig(BaseModel):
     thinking_budget_tokens: int = 0  # >0 enables Anthropic Extended Thinking / Gemini thinkingBudget / OpenAI reasoning
     api_key_env: str | None = None
     base_url: str | None = None
+    fallbacks: list[FallbackProviderConfig] = Field(default_factory=list)
 
 
 class LoopConfig(BaseModel):
@@ -46,6 +56,8 @@ class LoopConfig(BaseModel):
     tool_output_max_chars: int = 16_000
     enable_subagents: bool = True
     max_subagent_turns: int = 12
+    max_session_cost_usd: float = 0.0
+    max_session_total_tokens: int = 0
 
 
 class SandboxConfig(BaseModel):
@@ -63,6 +75,8 @@ class SandboxConfig(BaseModel):
     docker_network_disabled: bool = True
     docker_memory_limit: str = "1g"
     docker_cpu_limit: str = "2.0"
+    use_os_sandbox: bool = False
+    os_sandbox_block_network: bool = True
     blocked_patterns: list[str] = Field(
         default_factory=lambda: [
             "rm -rf /",
@@ -97,13 +111,25 @@ class ShellHookRule(BaseModel):
 
 
 class MCPServerConfig(BaseModel):
-    """Configuration for an external Model Context Protocol (MCP) stdio server (e.g., @playwright/mcp)."""
+    """Configuration for an external Model Context Protocol (MCP) stdio or Streamable HTTP server."""
 
     name: str
-    command: str
+    transport: Literal["stdio", "http"] = "stdio"
+    command: str = ""
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
+    url: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    bearer_token_env: str | None = None
     enabled: bool = True
+
+
+class TelemetryConfig(BaseModel):
+    """Optional OpenTelemetry (OTLP/HTTP JSON) exporter configuration."""
+
+    otlp_endpoint: str | None = None
+    otlp_headers: dict[str, str] = Field(default_factory=dict)
+    service_name: str = "caltra-harness"
 
 
 class RolesConfig(BaseModel):
@@ -168,6 +194,7 @@ class HarnessConfig(BaseModel):
     roles: RolesConfig = Field(default_factory=RolesConfig)
     hooks: list[ShellHookRule] = Field(default_factory=list)
     mcp_servers: list[MCPServerConfig] = Field(default_factory=list)
+    telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
 
     @classmethod
     def load(cls, config_path: Path | None = None) -> HarnessConfig:

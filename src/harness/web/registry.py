@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from harness.config import HarnessConfig, RoleModelConfig, _load_dotenv_if_present
-from harness.tools.shell import is_docker_available
+from harness.tools.shell import detect_os_sandbox_backend, is_docker_available
 from harness.web.secrets import active_secret_backend, decrypt_secret, encrypt_secret
 
 PROVIDER_ENV_KEYS: dict[str, str] = {
@@ -312,6 +312,9 @@ class StudioRegistry:
                 "docker_memory_limit": self.config.sandbox.docker_memory_limit,
                 "docker_cpu_limit": self.config.sandbox.docker_cpu_limit,
                 "docker_available": is_docker_available(),
+                "use_os_sandbox": self.config.sandbox.use_os_sandbox,
+                "os_sandbox_block_network": self.config.sandbox.os_sandbox_block_network,
+                "os_sandbox_backend": detect_os_sandbox_backend(),
             },
             "hooks": [h.model_dump() for h in self.config.hooks],
             "mcp_servers": [m.model_dump() for m in self.config.mcp_servers],

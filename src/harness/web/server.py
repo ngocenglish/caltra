@@ -18,9 +18,10 @@ import re
 import sys
 import time
 import zlib
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -32,11 +33,17 @@ from harness.agents.chat_agent import run_interactive_chat_turn
 from harness.config import HarnessConfig
 from harness.core.approvals import ApprovalGate, PermissionMode
 from harness.core.hooks import HookEngine
+from harness.core.scheduler import BackgroundScheduler, ScheduledJob
 from harness.llm.factory import create_provider
 from harness.memory.auto_memory import AutoMemoryStore
 from harness.memory.chat_db import ChatThreadStore, capture_workspace_snapshot
-from harness.memory.git_ops import GitCheckpointManager
+from harness.memory.git_ops import (
+    GitCheckpointManager,
+    apply_hunk_action,
+    parse_unified_diff_hunks,
+)
 from harness.memory.project_rules import load_project_rules
+from harness.memory.repo_index import RepoIndex
 from harness.memory.store import OutOfContextMemory
 from harness.orchestrator import HarnessOrchestrator
 from harness.plugins.manager import PluginManager, PluginManifest, PluginToolSpec
@@ -47,13 +54,14 @@ from harness.session.events import (
     TelemetryLedger,
     estimate_cost_usd,
 )
+from harness.session.otlp import OTLPTraceExporter
 from harness.tools.base import SandboxViolationError, resolve_jailed_path
 from harness.tools.lsp_client import detect_available_lsp_servers
 from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry, _normalize_base_url
 from harness.web.terminal_ws import PersistentShellSession
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 
@@ -181,6 +189,20 @@ class ProviderTestRequest(BaseModel):
     api_key: str = ""
 
 
+class HunkActionRequest(BaseModel):
+    path: str
+    hunk_index: int
+    action: Literal["stage", "discard"]
+
+
+class ScheduleCreateRequest(BaseModel):
+    name: str
+    workspace_id: str
+    prompt: str
+    mode: Literal["chat", "run", "evaluate"] = "chat"
+    interval_minutes: int = 60
+
+
 class LiveRunHub:
     """Manages active asynchronous Harness run and broadcasts live SSE events to connected clients."""
 
@@ -266,8 +288,40 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
     if default_config is not None:
         registry.config = default_config
     hub = LiveRunHub()
+    scheduler = BackgroundScheduler(app_root / ".harness" / "schedules.json")
 
-    app = FastAPI(title="Caltra", version=APP_VERSION)
+    async def _run_scheduled_job(job: ScheduledJob) -> str:
+        if hub.running:
+            return "skipped_busy"
+        ws = registry.get_workspace(job.workspace_id) or registry.active_workspace()
+        if ws is None or not ws.exists:
+            return "skipped_missing_workspace"
+        cfg = registry.config.model_copy(deep=True)
+        provider = create_provider(cfg.roles.generator)
+        logs_dir = ws.resolved_path / ".harness" / "logs"
+        screenshots_dir = ws.resolved_path / ".harness" / "screenshots"
+        await run_interactive_chat_turn(
+            message=job.prompt,
+            workspace_root=ws.resolved_path,
+            provider=provider,
+            cfg=cfg,
+            logs_dir=logs_dir,
+            screenshots_dir=screenshots_dir,
+            approval_gate=ApprovalGate(mode="auto"),
+            disabled_plugins=set(registry.state.disabled_plugins),
+            global_memory_dir=registry.base_dir / ".harness",
+        )
+        return "completed"
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        scheduler.start(_run_scheduled_job, poll_interval_sec=15.0)
+        try:
+            yield
+        finally:
+            await scheduler.stop()
+
+    app = FastAPI(title="Caltra", version=APP_VERSION, lifespan=_lifespan)
 
     @app.get("/")
     async def index() -> FileResponse:
@@ -556,6 +610,63 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         store = AutoMemoryStore(ws.resolved_path, registry.base_dir / ".harness")
         deleted = store.delete_memory(memory_id)
         return {"ok": True, "deleted": deleted}
+
+    # ------------------------------------------------------------------
+    # Repo Map, Eval Reports & Recurring Task Scheduler API
+    # ------------------------------------------------------------------
+    @app.get("/api/workspaces/{workspace_id}/repo-map")
+    async def get_workspace_repo_map(workspace_id: str, max_files: int = 25) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None or not ws.exists:
+            raise HTTPException(status_code=404, detail="Workspace không tồn tại.")
+        idx = RepoIndex(ws.resolved_path)
+        return {"workspace_id": ws.id, "repo_map": idx.build_repo_map(max_files=max_files)}
+
+    @app.get("/api/workspaces/{workspace_id}/evals")
+    async def list_workspace_evals(workspace_id: str) -> list[dict[str, Any]]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None or not ws.exists:
+            return []
+        eval_dir = ws.resolved_path / ".harness" / "evals"
+        if not eval_dir.is_dir():
+            return []
+        reports: list[dict[str, Any]] = []
+        for fp in sorted(eval_dir.glob("*.json"), reverse=True)[:30]:
+            try:
+                data = json.loads(fp.read_text(encoding="utf-8"))
+                data["_file"] = fp.name
+                reports.append(data)
+            except Exception:  # noqa: BLE001
+                continue
+        return reports
+
+    @app.get("/api/schedules")
+    async def list_schedules() -> list[dict[str, Any]]:
+        return [j.model_dump(mode="json") for j in scheduler.list_jobs()]
+
+    @app.post("/api/schedules")
+    async def create_schedule(req: ScheduleCreateRequest) -> dict[str, Any]:
+        if not req.prompt.strip():
+            raise HTTPException(status_code=400, detail="Prompt tác vụ định kỳ không được trống.")
+        job = scheduler.add_job(
+            name=req.name,
+            workspace_id=req.workspace_id,
+            prompt=req.prompt,
+            mode=req.mode,
+            interval_minutes=req.interval_minutes,
+        )
+        return {"ok": True, "job": job.model_dump(mode="json")}
+
+    @app.post("/api/schedules/{job_id}/toggle")
+    async def toggle_schedule(job_id: str) -> dict[str, Any]:
+        job = scheduler.toggle_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy lịch chạy.")
+        return {"ok": True, "job": job.model_dump(mode="json")}
+
+    @app.delete("/api/schedules/{job_id}")
+    async def delete_schedule(job_id: str) -> dict[str, Any]:
+        return {"ok": True, "deleted": scheduler.delete_job(job_id)}
 
     # ------------------------------------------------------------------
     # Settings (Hot-Reloadable, Zero Server Restart!)
@@ -974,21 +1085,30 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                         + result.total_thinking_tokens
                     )
                     cost = estimate_cost_usd(cfg.roles.generator.model, usage_obj)
-                    TelemetryLedger(ws.resolved_path / ".harness").record(
-                        TelemetryEntry(
-                            session_id=result.session_id,
-                            role="chat",
-                            feature_id="CHAT",
-                            model=cfg.roles.generator.model,
-                            input_tokens=result.total_input_tokens,
-                            output_tokens=result.total_output_tokens,
-                            thinking_tokens=result.total_thinking_tokens,
-                            cached_input_tokens=result.total_cached_input_tokens,
-                            compactions=result.compactions_performed,
-                            estimated_cost_usd=cost,
-                            turns=result.turns_used,
-                        )
+                    entry = TelemetryEntry(
+                        session_id=result.session_id,
+                        role="chat",
+                        feature_id="CHAT",
+                        model=cfg.roles.generator.model,
+                        input_tokens=result.total_input_tokens,
+                        output_tokens=result.total_output_tokens,
+                        thinking_tokens=result.total_thinking_tokens,
+                        cached_input_tokens=result.total_cached_input_tokens,
+                        compactions=result.compactions_performed,
+                        avg_ttft_ms=result.avg_ttft_ms,
+                        avg_tps=result.avg_tps,
+                        duration_ms=result.duration_ms,
+                        estimated_cost_usd=cost,
+                        turns=result.turns_used,
                     )
+                    TelemetryLedger(ws.resolved_path / ".harness").record(entry)
+                    if cfg.telemetry.otlp_endpoint:
+                        exporter = OTLPTraceExporter(
+                            cfg.telemetry.otlp_endpoint,
+                            headers=cfg.telemetry.otlp_headers,
+                            service_name=cfg.telemetry.service_name,
+                        )
+                        asyncio.create_task(exporter.export_entry(entry))
                     hub.publish(
                         "assistant_reply",
                         {
@@ -1122,6 +1242,24 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         if ws is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy workspace.")
         return _collect_workspace_diff(ws.resolved_path)
+
+    @app.post("/api/workspaces/{workspace_id}/diff/hunk")
+    async def handle_workspace_diff_hunk(
+        workspace_id: str, req: HunkActionRequest
+    ) -> dict[str, Any]:
+        ws = registry.get_workspace(workspace_id)
+        if ws is None or not ws.exists:
+            raise HTTPException(status_code=404, detail="Workspace không tồn tại.")
+        try:
+            resolve_jailed_path(ws.resolved_path, req.path, for_write=False)
+        except SandboxViolationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        ok, detail = apply_hunk_action(
+            ws.resolved_path, req.path, req.hunk_index, req.action
+        )
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True, "detail": detail, "diff": _collect_workspace_diff(ws.resolved_path)}
 
     @app.post("/api/workspaces/{workspace_id}/terminal/exec")
     async def exec_workspace_terminal(workspace_id: str, req: TerminalExecRequest) -> dict[str, Any]:
@@ -1445,6 +1583,7 @@ def _collect_workspace_diff(root: Path) -> dict[str, Any]:
                 "added": added,
                 "removed": removed,
                 "patch": patch[:24000],
+                "hunks": parse_unified_diff_hunks(patch),
             }
         )
 

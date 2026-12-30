@@ -442,3 +442,105 @@ def acp_cmd(
     cfg = HarnessConfig.load(config)
     server = ACPServer(workspace, cfg)
     asyncio.run(server.serve_stdio())
+
+
+@app.command("eval")
+def eval_cmd(
+    suite: Annotated[
+        Path | None, typer.Option("--suite", "-s", help="Path to custom eval suite (.json or .toml)")
+    ] = None,
+    workspace: Annotated[
+        Path, typer.Option("--workspace", "-w", help="Workspace directory storing .harness/evals reports")
+    ] = Path("."),
+    config: Annotated[Path | None, typer.Option("--config", "-c", help="Path to harness.toml")] = None,
+    provider: Annotated[ProviderType | None, typer.Option("--provider", "-p")] = None,
+    model: Annotated[str | None, typer.Option("--model", "-m")] = None,
+    compare: Annotated[
+        Path | None, typer.Option("--compare", help="Optional baseline report JSON to compare against")
+    ] = None,
+) -> None:
+    """Run benchmark evaluation tasks and compute pass@1, latency, token usage & cost."""
+    from harness.evals.runner import (
+        BUILTIN_EVAL_TASKS,
+        EvalSuiteReport,
+        compare_eval_reports,
+        load_eval_suite,
+        run_eval_suite,
+    )
+
+    cfg = _resolve_config(config, provider, model)
+    if suite is not None:
+        suite_name, tasks = load_eval_suite(suite)
+    else:
+        suite_name, tasks = "builtin", BUILTIN_EVAL_TASKS
+
+    report = asyncio.run(
+        run_eval_suite(
+            tasks,
+            cfg,
+            suite_name=suite_name,
+            output_dir=workspace.resolve() / ".harness" / "evals",
+        )
+    )
+    table = Table(title=f"Eval Suite: {report.suite_name} ({report.provider}/{report.model})")
+    table.add_column("ID", style="cyan")
+    table.add_column("Title")
+    table.add_column("Result")
+    table.add_column("Time", justify="right")
+    table.add_column("Turns", justify="right")
+    table.add_column("Cost USD", justify="right")
+    for r in report.results:
+        badge = "[bold green]PASS[/bold green]" if r.passed else "[bold red]FAIL[/bold red]"
+        table.add_row(r.task_id, r.title, badge, f"{r.duration_sec:.2f}s", str(r.turns), f"${r.estimated_cost_usd:.4f}")
+    console.print(table)
+    console.print(
+        f"Summary: [bold]{report.passed_tasks}/{report.total_tasks}[/bold] passed "
+        f"(pass@1={report.pass_rate * 100:.1f}%, cost=${report.total_cost_usd:.4f})"
+    )
+    if compare is not None and compare.is_file():
+        baseline = EvalSuiteReport.model_validate_json(compare.read_text(encoding="utf-8"))
+        diff = compare_eval_reports(baseline, report)
+        console.print_json(data=diff)
+
+
+@app.command("schedule")
+def schedule_cmd(
+    action: Annotated[str, typer.Argument(help="list | add | remove")] = "list",
+    name: Annotated[str, typer.Option("--name", "-n")] = "Nightly Health Check",
+    workspace_id: Annotated[str, typer.Option("--workspace-id")] = "default",
+    prompt: Annotated[str, typer.Option("--prompt", "-p")] = "Run tests and summarize issues.",
+    interval_minutes: Annotated[int, typer.Option("--interval", "-i")] = 60,
+    job_id: Annotated[str | None, typer.Option("--id")] = None,
+    storage: Annotated[Path, typer.Option("--storage")] = Path(".harness/schedules.json"),
+) -> None:
+    """Manage recurring background automation tasks (`list`, `add`, `remove`)."""
+    from harness.core.scheduler import BackgroundScheduler
+
+    sched = BackgroundScheduler(storage)
+    act = action.lower().strip()
+    if act == "list":
+        jobs = sched.list_jobs()
+        if not jobs:
+            console.print("[dim]No scheduled tasks configured.[/dim]")
+            return
+        for j in jobs:
+            console.print(
+                f"- [{j.id}] {j.name} (every {j.interval_minutes}m, enabled={j.enabled}, status={j.last_status})"
+            )
+    elif act == "add":
+        created = sched.add_job(
+            name=name,
+            workspace_id=workspace_id,
+            prompt=prompt,
+            interval_minutes=interval_minutes,
+        )
+        console.print(f"[green]Added schedule {created.id}: {created.name}[/green]")
+    elif act == "remove":
+        if not job_id:
+            console.print("[red]Pass --id <job_id> to remove a schedule.[/red]")
+            raise typer.Exit(1)
+        removed = sched.delete_job(job_id)
+        console.print(f"Removed={removed}")
+    else:
+        console.print(f"[red]Unknown schedule action: {action}[/red]")
+        raise typer.Exit(1)

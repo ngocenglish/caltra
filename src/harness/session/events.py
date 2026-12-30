@@ -141,6 +141,9 @@ class TelemetryEntry(BaseModel):
     thinking_tokens: int = 0
     cached_input_tokens: int = 0
     compactions: int = 0
+    avg_ttft_ms: float = 0.0
+    avg_tps: float = 0.0
+    duration_ms: int = 0
     estimated_cost_usd: float = 0.0
 
 
@@ -167,12 +170,20 @@ class TelemetryLedger:
 
     def summary(self) -> dict[str, Any]:
         entries = self.load_all()
+        total_in = sum(e.input_tokens for e in entries)
+        total_cached = sum(e.cached_input_tokens for e in entries)
+        ttfts = [e.avg_ttft_ms for e in entries if e.avg_ttft_ms > 0]
+        tpss = [e.avg_tps for e in entries if e.avg_tps > 0]
+        cache_hit_ratio = round((total_cached / total_in) * 100.0, 2) if total_in > 0 else 0.0
         return {
             "sessions": len(entries),
-            "total_input_tokens": sum(e.input_tokens for e in entries),
+            "total_input_tokens": total_in,
             "total_output_tokens": sum(e.output_tokens for e in entries),
             "total_thinking_tokens": sum(e.thinking_tokens for e in entries),
-            "total_cached_input_tokens": sum(e.cached_input_tokens for e in entries),
+            "total_cached_input_tokens": total_cached,
+            "cache_hit_ratio_pct": cache_hit_ratio,
+            "avg_ttft_ms": round(sum(ttfts) / len(ttfts), 1) if ttfts else 0.0,
+            "avg_tps": round(sum(tpss) / len(tpss), 1) if tpss else 0.0,
             "total_compactions": sum(e.compactions for e in entries),
             "total_estimated_cost_usd": round(sum(e.estimated_cost_usd for e in entries), 4),
         }

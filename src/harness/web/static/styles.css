@@ -1629,6 +1629,12 @@ code {
 .mem-add-form { display: flex; gap: 6px; align-items: center; }
 .mem-add-form input { flex: 1; min-width: 0; }
 .mem-add-form select { width: auto; }
+.diff-hunk-block { border-top: 1px solid var(--border); }
+.diff-hunk-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 8px; background: var(--surface-2); font-size: 11px;
+}
+.diff-hunk-actions { display: inline-flex; gap: 6px; }
 
 /* ===================== RESPONSIVE ===================== */
 @media (max-width: 1120px) {

@@ -8,10 +8,14 @@ Managed Agents Hands Plane:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ctypes
 import os
 import shutil
 import subprocess
+import sys
 import time
+from ctypes import wintypes
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -82,6 +86,145 @@ def is_docker_available() -> bool:
     return shutil.which("docker") is not None
 
 
+def detect_os_sandbox_backend() -> str:
+    """Return native OS sandbox backend available without Docker."""
+    if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+        return "macos-seatbelt"
+    if sys.platform.startswith("linux") and shutil.which("bwrap"):
+        return "linux-bwrap"
+    if os.name == "nt":
+        return "windows-job-object"
+    return "none"
+
+
+def build_os_sandbox_command(
+    command: str,
+    workspace_root: Path,
+    sandbox_cfg: SandboxConfig,
+    *,
+    platform_override: str | None = None,
+) -> list[str] | None:
+    """Construct OS-native sandbox wrapper command for macOS Seatbelt or Linux bubblewrap."""
+    ws = str(workspace_root.resolve())
+    plat = platform_override or sys.platform
+    if plat == "darwin":
+        net_rule = "(deny network*)" if sandbox_cfg.os_sandbox_block_network else ""
+        escaped_ws = ws.replace('"', '\\"')
+        profile = (
+            f'(version 1) (allow default) (deny file-write*) '
+            f'(allow file-write* (subpath "{escaped_ws}") (subpath "/private/tmp") (subpath "/tmp")) '
+            f'{net_rule}'
+        ).strip()
+        return ["sandbox-exec", "-p", profile, "sh", "-lc", command]
+    if plat.startswith("linux"):
+        args = [
+            "bwrap",
+            "--ro-bind",
+            "/",
+            "/",
+            "--bind",
+            ws,
+            ws,
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--die-with-parent",
+        ]
+        if sandbox_cfg.os_sandbox_block_network:
+            args.append("--unshare-net")
+        args.extend(["--", "sh", "-lc", command])
+        return args
+    return None
+
+
+def _run_windows_job_subprocess(
+    command: str, cwd: str, env: dict[str, str], timeout: int
+) -> tuple[int, str, str]:
+    """Execute command inside a Windows Job Object with KILL_ON_JOB_CLOSE limit."""
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    job = kernel32.CreateJobObjectW(None, None)
+    if job:
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+
+    proc = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        shell=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        if job:
+            with contextlib.suppress(Exception):
+                kernel32.AssignProcessToJobObject(job, int(proc._handle))  # type: ignore[attr-defined]
+        stdout_s, stderr_s = proc.communicate(timeout=timeout)
+        return proc.returncode, stdout_s or "", stderr_s or ""
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        with contextlib.suppress(Exception):
+            proc.communicate(timeout=2)
+        raise
+    finally:
+        if job:
+            kernel32.CloseHandle(job)
+
+
 def build_docker_command(
     command: str, workspace_root: Path, sandbox_cfg: SandboxConfig
 ) -> list[str]:
@@ -118,6 +261,9 @@ async def execute_guarded_command(
     child_env = build_scrubbed_env(sandbox_cfg)
 
     use_docker = bool(sandbox_cfg.use_docker_sandbox)
+    use_os = bool(sandbox_cfg.use_os_sandbox) and not use_docker
+    os_backend = detect_os_sandbox_backend() if use_os else "none"
+
     if use_docker:
         if not is_docker_available():
             raise SandboxViolationError(
@@ -143,6 +289,38 @@ async def execute_guarded_command(
             if completed.stderr:
                 combined += ("\n" if combined else "") + f"[stderr]\n{completed.stderr}"
             return completed.returncode, combined.strip() or "(no output)"
+    elif use_os and os_backend in ("macos-seatbelt", "linux-bwrap"):
+        os_cmd = build_os_sandbox_command(command, workspace_root, sandbox_cfg)
+        assert os_cmd is not None
+
+        def _run_sync() -> tuple[int, str]:
+            completed = subprocess.run(
+                os_cmd,
+                cwd=str(workspace_root.resolve()),
+                env=child_env,
+                shell=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            combined = ""
+            if completed.stdout:
+                combined += completed.stdout
+            if completed.stderr:
+                combined += ("\n" if combined else "") + f"[stderr]\n{completed.stderr}"
+            return completed.returncode, combined.strip() or "(no output)"
+    elif use_os and os_backend == "windows-job-object":
+
+        def _run_sync() -> tuple[int, str]:
+            rc, out_s, err_s = _run_windows_job_subprocess(
+                command, str(workspace_root.resolve()), child_env, timeout
+            )
+            combined = out_s
+            if err_s:
+                combined += ("\n" if combined else "") + f"[stderr]\n{err_s}"
+            return rc, combined.strip() or "(no output)"
     else:
 
         def _run_sync() -> tuple[int, str]:

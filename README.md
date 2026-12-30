@@ -160,10 +160,24 @@ harness inspect-session .\todo_app\.harness\logs\<ten_file>.jsonl
 | `src/harness/web/secrets.py` | **Encrypted Secrets:** Mã hoá API keys qua Electron OS Keychain (`safeStorage`) / Windows DPAPI |
 | `src/harness/tools/lsp_client.py` | **Multi-Language LSP Client:** Giao tiếp Language Server qua JSON-RPC 2.0 (`definition`, `hover`, `references`) |
 | `src/harness/memory/auto_memory.py` | **Cross-Thread Auto-Memory:** Tự ghi nhớ sở thích & quy ước dự án vào `.harness/MEMORY.md` |
+| `src/harness/evals/runner.py` | **Eval Harness:** Chạy benchmark `harness eval`, đo `pass@1`, chi phí & so sánh A/B |
+| `src/harness/memory/repo_index.py` | **Repo Map & Hybrid Search:** Đồ thị symbol AST + PageRank + FTS5 BM25 + TF-IDF |
+| `src/harness/mcp/client.py` | **Remote MCP + Stdio:** Hỗ trợ kết nối MCP qua Streamable HTTP/SSE & `Mcp-Session-Id` |
+| `src/harness/llm/fallback.py` | **Provider Failover:** Circuit breaker tự chuyển provider/model khi lỗi API |
+| `src/harness/session/otlp.py` | **Observability & OTLP:** Xuất span OpenTelemetry/HTTP JSON, đo TTFT, TPS & Cache Hit % |
+| `src/harness/core/scheduler.py` | **Background Scheduler:** Đặt lịch tác vụ chạy nền định kỳ (`harness schedule` & Web API) |
 
 ---
 
-## 5. Nâng cấp Caltra v0.6.0 (Production Desktop & Frontier Agent)
+## 5. Nâng cấp Caltra v0.7.0 (Enterprise Eval, Repo Map, Remote MCP, OTLP & OS Sandbox)
+
+- **Eval Harness (`harness eval`):** Chấm `pass@1`, chi phí và thời gian trên bài test thực, so sánh hồi quy giữa các model/prompt (`--compare`).
+- **Repo Map & Hybrid Search (`repo_map`, `semantic_search`):** Lập chỉ mục `.harness/repo_index.db` xếp hạng file bằng PageRank + tìm kiếm kết hợp BM25/TF-IDF.
+- **Remote MCP HTTP/SSE, Failover & Hard Budget Cap:** Kết nối MCP từ xa, circuit breaker failover giữa nhiều model và dừng cứng theo trần USD/tokens.
+- **OTLP & Live Analytics:** Theo dõi tỷ lệ Cache Hit %, TTFT (ms), TPS (tok/s) trên giao diện và xuất OTLP traces.
+- **OS Sandbox không cần Docker, Hunk-level Diff & Scheduler:** Cô lập tiến trình bằng Seatbelt / bubblewrap / Windows Job Object, chấp nhận/bỏ từng hunk trong tab Diff và đặt lịch chạy định kỳ.
+
+## 6. Nâng cấp Caltra v0.6.0 (Production Desktop & Frontier Agent)
 
 - **CI Test Gate & Auto-Updater (`electron-updater`):** Kiểm thử `pytest` đa nền tảng trong `.github/workflows/ci.yml`, cổng kiểm thử trước khi phát hành `release-desktop.yml`, hỗ trợ Code Signing tùy chọn qua GitHub Secrets và tự kiểm tra/tải bản mới ngay trong ứng dụng Desktop.
 - **Bảo mật OS Keychain / Windows DPAPI:** Tự động mã hóa và migrate API keys sang `.harness/secrets.json` (tách khỏi `.env` thuần).

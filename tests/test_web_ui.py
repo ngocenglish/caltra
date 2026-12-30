@@ -27,6 +27,14 @@ def test_web_ui_serves_index_and_state_without_leaking_keys(
     assert "svg" in bg_svg.headers.get("content-type", "").lower()
     assert "<svg" in bg_svg.text
 
+    lic_res = client.get("/api/license")
+    assert lic_res.status_code == 200
+    lic = lic_res.json()
+    assert lic["spdx"] == "MIT"
+    assert "Permission is hereby granted, free of charge" in lic["license_text"]
+    assert "Electron" in lic["third_party_text"]
+    assert "FastAPI" in lic["third_party_text"]
+
     state_res = client.get("/api/state")
     assert state_res.status_code == 200
     body = state_res.json()

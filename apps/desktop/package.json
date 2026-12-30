@@ -37,6 +37,14 @@
         "from": "resources/backend",
         "to": "backend",
         "filter": ["**/*"]
+      },
+      {
+        "from": "../../LICENSE",
+        "to": "licenses/LICENSE"
+      },
+      {
+        "from": "../../THIRD_PARTY_LICENSES.md",
+        "to": "licenses/THIRD_PARTY_LICENSES.md"
       }
     ],
     "win": {
@@ -50,6 +58,7 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "license": "../../LICENSE",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "artifactName": "${productName}-${version}-Setup-win-${arch}.${ext}"

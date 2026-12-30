@@ -7,6 +7,8 @@ name = "agent-harness"
 version = "0.4.3"
 description = "Model-agnostic AI Agent Harness Engine inspired by Anthropic's Harness Engineering (Planner -> Initializer -> Generator -> Adversarial Evaluator)"
 readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Caltra Contributors (ngocenglish)" }]
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.7.0",
@@ -28,6 +30,11 @@ browser = [
 
 [project.scripts]
 harness = "harness.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/ngocenglish/caltra"
+Repository = "https://github.com/ngocenglish/caltra"
+Issues = "https://github.com/ngocenglish/caltra/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

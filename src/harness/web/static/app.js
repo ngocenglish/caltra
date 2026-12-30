@@ -896,6 +896,18 @@ function openSettingsModal() {
 
   $("#settings-error").classList.add("hidden");
   $("#modal-settings").classList.remove("hidden");
+
+  if (!openSettingsModal._licenseLoaded) {
+    api("/api/license")
+      .then((lic) => {
+        if ($("#license-mit-text")) $("#license-mit-text").textContent = lic.license_text || "MIT License";
+        if ($("#license-third-party-text")) {
+          $("#license-third-party-text").textContent = lic.third_party_text || "";
+        }
+        openSettingsModal._licenseLoaded = true;
+      })
+      .catch(() => {});
+  }
 }
 
 /* ==================== `/` & `@` AUTOCOMPLETE ==================== */

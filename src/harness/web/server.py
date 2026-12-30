@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -260,6 +261,15 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                 "release_url": "",
                 "checked": False,
             }
+
+    @app.get("/api/license")
+    async def get_license_info() -> dict[str, Any]:
+        return {
+            "spdx": "MIT",
+            "version": APP_VERSION,
+            "license_text": _read_license_file("LICENSE"),
+            "third_party_text": _read_license_file("THIRD_PARTY_LICENSES.md"),
+        }
 
     @app.post("/api/workspaces")
     async def add_workspace(req: WorkspaceCreateRequest) -> dict[str, Any]:
@@ -1142,6 +1152,21 @@ def _clear_chat_store(root: Path) -> None:
             fp.unlink()
         except OSError:
             pass
+
+
+def _read_license_file(filename: str) -> str:
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "harness" / "licenses" / filename)
+    candidates.append(Path(__file__).resolve().parents[3] / filename)
+    for path in candidates:
+        if path.is_file():
+            try:
+                return path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+    return ""
 
 
 def _is_newer_version(latest: str, current: str) -> bool:

@@ -157,3 +157,10 @@ harness inspect-session .\todo_app\.harness\logs\<ten_file>.jsonl
 | `src/harness/workflows/patterns.py` | **Building Effective Agents:** `ComplexityRouter`, `PromptChain`, `ParallelSectioning`, `ParallelVoting`, `EvaluatorOptimizer` |
 | `src/harness/agents/roles.py` | **Sprint Contract Negotiation:** Đàm phán hai chiều Generator ↔ Evaluator trước khi viết code |
 | `src/harness/orchestrator.py` | **5D Hard-Floor Rubric & Parallel Git Worktrees:** Chấm điểm sàn cứng 5 chiều & chạy song song nhiều nhánh worktree |
+
+---
+
+## 5. Giấy phép (License)
+
+- Dự án **Caltra** được phát hành theo giấy phép **MIT License** — xem toàn văn tại [LICENSE](LICENSE).
+- Danh sách giấy phép và ghi nhận các thư viện, font chữ mã nguồn mở đi kèm xem tại [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

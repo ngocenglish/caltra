@@ -18,6 +18,11 @@ def main() -> None:
 
     sep = ";" if os.name == "nt" else ":"
     add_static = f"{static_src}{sep}harness/web/static"
+    extra_datas: list[str] = ["--add-data", add_static]
+    for doc_name in ("LICENSE", "THIRD_PARTY_LICENSES.md"):
+        doc_path = repo_root / doc_name
+        if doc_path.is_file():
+            extra_datas.extend(["--add-data", f"{doc_path}{sep}harness/licenses"])
 
     cmd = [
         sys.executable,
@@ -36,8 +41,7 @@ def main() -> None:
         str(work_tmp),
         "--paths",
         str(repo_root / "src"),
-        "--add-data",
-        add_static,
+        *extra_datas,
         "--collect-submodules",
         "uvicorn",
         "--collect-submodules",

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import shutil
-import stat
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -198,7 +196,7 @@ def run_cmd(
     config: Annotated[Path | None, typer.Option("--config", "-c", help="Path to harness.toml")] = None,
     provider: Annotated[
         ProviderType | None,
-        typer.Option("--provider", "-p", help="Override LLM provider (anthropic|gemini|openai|ollama|mock)"),
+        typer.Option("--provider", "-p", help="Override LLM provider (anthropic|gemini|openai|ollama)"),
     ] = None,
     model: Annotated[str | None, typer.Option("--model", "-m", help="Override model name")] = None,
     parallel: Annotated[
@@ -429,42 +427,3 @@ def web_cmd(
 
     fastapi_app = create_app(base_dir=Path.cwd())
     uvicorn.run(fastapi_app, host=host, port=port, log_level="info")
-
-
-@app.command("demo")
-def demo_cmd(
-    workspace: Annotated[
-        Path, typer.Option("--workspace", "-w", help="Directory for offline demo execution")
-    ] = Path("./demo_workspace"),
-    clean: Annotated[bool, typer.Option("--clean/--no-clean", help="Reset demo directory first")] = True,
-) -> None:
-    """
-    Run a complete zero-API-key Anthropic Harness simulation showcasing:
-    Planner -> Initializer -> Bidirectional Sprint Contract Negotiation -> Generator (buggy try 1)
-    -> 5D Hard-Floor Adversarial Evaluator REJECTION -> Fresh-Context Generator (fix try 2)
-    -> QA Approval -> Telemetry Ledger & Atomic Git Checkpoints!
-    """
-    if clean and workspace.exists():
-        def _handle_readonly(func: Any, path: str, _exc: BaseException) -> None:
-            os.chmod(path, stat.S_IWRITE)
-            func(path)
-
-        shutil.rmtree(workspace, onexc=_handle_readonly)
-
-    cfg = HarnessConfig().with_single_provider("mock", "mock-harness-demo")
-    console.print(
-        Panel(
-            "Running full offline Anthropic Harness Engineering Simulation (`provider=mock`).\n"
-            "Includes: Planner -> Initializer -> Generator<->Evaluator Sprint Contract Negotiation ->\n"
-            "5D Hard-Floor QA Rejection in Sprint #1 -> Self-Healing Fix in Sprint #2 -> Git Checkpoints!",
-            title="[bold cyan]AI Agent Harness Engineering — Full Anthropic Architecture Demo[/bold cyan]",
-            border_style="cyan",
-        )
-    )
-    orchestrator = HarnessOrchestrator(workspace, cfg, on_event=_make_live_logger())
-    report = asyncio.run(
-        orchestrator.run_full_pipeline(
-            "Build a Safe Arithmetic & Transaction Ledger Python library with pytest verification."
-        )
-    )
-    _print_pipeline_summary(report)

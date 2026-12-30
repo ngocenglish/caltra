@@ -12,10 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
-import shutil
-import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,7 +45,7 @@ from harness.tools.base import SandboxViolationError, resolve_jailed_path
 from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry
 
-APP_VERSION = "0.4.1"
+APP_VERSION = "0.4.2"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 
@@ -62,12 +59,11 @@ class AttachmentPayload(BaseModel):
 
 class RunStartRequest(BaseModel):
     workspace_id: str | None = None
-    mode: str = "chat"  # chat | demo | run | plan | bootstrap | step | evaluate
+    mode: str = "chat"  # chat | run | plan | bootstrap | step | evaluate
     goal: str = ""
     feature_id: str | None = None
     parallel: int | None = None
     judges: int | None = None
-    clean_demo: bool = True
     attachments: list[AttachmentPayload] = Field(default_factory=list)
     permission_mode: str | None = None
 
@@ -545,13 +541,12 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
             raise HTTPException(status_code=409, detail="Một tác vụ Harness khác đang chạy.")
 
         ws = registry.get_workspace(req.workspace_id) or registry.active_workspace()
-        if req.mode == "demo" and (ws is None or ws.name == "demo_workspace" or not req.workspace_id):
-            demo_path = app_root / "demo_workspace"
-            ws = registry.add_workspace(str(demo_path), "demo_workspace", create_if_missing=True)
         if ws is None:
             raise HTTPException(status_code=400, detail="Hãy chọn hoặc thêm một Workspace trước.")
 
         mode = req.mode.lower().strip()
+        if mode not in ("chat", "run", "plan", "bootstrap", "step", "evaluate"):
+            raise HTTPException(status_code=400, detail=f"Chế độ không hỗ trợ: {mode}")
         goal = req.goal.strip()
         if mode in ("run", "plan") and not goal:
             raise HTTPException(status_code=400, detail="Hãy nhập mô tả mục tiêu cần xây dựng.")
@@ -586,18 +581,7 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
         async def _execute_job() -> None:
             try:
                 cfg = registry.config.model_copy(deep=True)
-                if mode == "demo":
-                    if req.clean_demo and ws.resolved_path.exists():
-                        _rmtree_safe(ws.resolved_path)
-                    ws.resolved_path.mkdir(parents=True, exist_ok=True)
-                    cfg = cfg.with_single_provider("mock", "mock-harness-demo")
-                    cfg.harness.negotiate_sprint_contracts = True
-                    goal_text = (
-                        goal
-                        or "Build a Safe Arithmetic & Transaction Ledger Python library with pytest verification."
-                    )
-                else:
-                    goal_text = goal
+                goal_text = goal
 
                 if req.parallel is not None:
                     cfg.harness.parallel_worktree_workers = max(1, req.parallel)
@@ -729,11 +713,11 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
                     ws.resolved_path,
                     cfg,
                     on_event=lambda evt, data: hub.publish(evt, data),
-                    approval_gate=gate if mode != "demo" else None,
+                    approval_gate=gate,
                     disabled_plugins=disabled_plugins,
                 )
 
-                if mode in ("demo", "run"):
+                if mode == "run":
                     report = await orch.run_full_pipeline(
                         goal_text,
                         initial_attachments=attachments or None,
@@ -924,14 +908,6 @@ def create_app(base_dir: Path | None = None, default_config: HarnessConfig | Non
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app
-
-
-def _rmtree_safe(path: Path) -> None:
-    def _on_err(func: Any, p: str, _exc: BaseException) -> None:
-        os.chmod(p, stat.S_IWRITE)
-        func(p)
-
-    shutil.rmtree(path, onexc=_on_err)
 
 
 def _list_workspace_files(root: Path, max_files: int = 200) -> list[dict[str, Any]]:
@@ -1179,7 +1155,6 @@ def _is_newer_version(latest: str, current: str) -> bool:
 def _slash_commands_catalog() -> list[dict[str, str]]:
     return [
         {"cmd": "/chat", "label": "Chat tương tác nhiều lượt (đính kèm ảnh/tệp, phê duyệt tool)", "mode": "chat"},
-        {"cmd": "/demo", "label": "Chạy Demo 4-Role (không cần API key)", "mode": "demo"},
         {"cmd": "/run", "label": "Chạy tự động toàn bộ Pipeline", "mode": "run"},
         {"cmd": "/plan", "label": "Chỉ lập kế hoạch (Planner -> spec.md & feature_list.json)", "mode": "plan"},
         {"cmd": "/bootstrap", "label": "Khởi tạo khung dự án (Initializer)", "mode": "bootstrap"},

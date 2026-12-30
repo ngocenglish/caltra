@@ -118,17 +118,10 @@ class StudioRegistry:
     def _bootstrap_default_workspaces(self) -> None:
         changed = False
         if not self.state.workspaces:
-            demo_dir = self.base_dir / "demo_workspace"
-            if demo_dir.is_dir():
-                entry = WorkspaceEntry(name="demo_workspace", path=str(demo_dir.resolve()))
-                self.state.workspaces.append(entry)
-                self.state.active_workspace_id = entry.id
-                changed = True
-            else:
-                entry = WorkspaceEntry(name=self.base_dir.name, path=str(self.base_dir))
-                self.state.workspaces.append(entry)
-                self.state.active_workspace_id = entry.id
-                changed = True
+            entry = WorkspaceEntry(name=self.base_dir.name, path=str(self.base_dir))
+            self.state.workspaces.append(entry)
+            self.state.active_workspace_id = entry.id
+            changed = True
         if self.state.active_workspace_id is None and self.state.workspaces:
             self.state.active_workspace_id = self.state.workspaces[0].id
             changed = True

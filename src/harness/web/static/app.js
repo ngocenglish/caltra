@@ -521,7 +521,6 @@ function setRunningState(running, mode) {
   if (mode) $("#run-badge-text").textContent = `Đang chạy (${mode})`;
   $("#btn-stop-run").classList.toggle("hidden", !running);
   $("#btn-send-run").disabled = running;
-  $("#btn-quick-demo").disabled = running;
 }
 
 /* ==================== RENDERING ==================== */
@@ -553,7 +552,7 @@ function renderSidebarProvider() {
   const activeKeyConfigured = Boolean(keys[gen.provider]?.configured);
   const dot = $("#conn-dot");
   dot.classList.remove("online", "warn", "offline");
-  if (gen.provider === "ollama" || gen.provider === "mock") {
+  if (gen.provider === "ollama") {
     dot.classList.add("online");
     $("#sidebar-model-label").textContent = `${gen.provider} · ${gen.model}`;
   } else if (activeKeyConfigured) {
@@ -687,7 +686,7 @@ function appendEventNode(envelope) {
     if (data.mode === "chat") return;
     el.className = "ev-card ev-pass";
     const summary =
-      data.mode === "demo" || data.mode === "run"
+      data.mode === "run"
         ? `<span><strong>${esc(data.passing_features)}/${esc(data.total_features)}</strong> tính năng đạt</span><span><strong>${esc(data.sprints_executed)}</strong> ca Sprint</span><span><strong>${Number(data.total_tokens_used || 0).toLocaleString()}</strong> tokens</span><span><strong>$${Number(data.estimated_cost_usd || 0).toFixed(4)}</strong></span>`
         : `<span>Chế độ <strong>${esc(data.mode)}</strong> đã hoàn tất.</span>`;
     el.innerHTML = `<div class="ev-title"><span class="badge passing">Hoàn tất</span><span>${esc(data.project_name || "Phiên chạy xong")}</span></div><div class="ev-summary-metrics">${summary}</div>`;
@@ -717,7 +716,7 @@ function renderInspector() {
 
   const fHost = $("#feature-list");
   if (!s.features.length) {
-    fHost.innerHTML = `<div class="empty-note">Chưa có feature list. Hãy chạy <strong>Demo</strong> hoặc <strong>Lập kế hoạch</strong>.</div>`;
+    fHost.innerHTML = `<div class="empty-note">Chưa có feature list. Hãy chạy <strong>Full</strong> hoặc <strong>Kế hoạch</strong>.</div>`;
   } else {
     fHost.innerHTML = s.features
       .map(
@@ -867,7 +866,7 @@ function openSettingsModal() {
         <strong>${roleLabels[role]}</strong>
         <label class="field"><span>Provider</span>
           <select data-role="${role}" data-field="provider">
-            ${["anthropic", "gemini", "openai", "ollama", "mock"]
+            ${["anthropic", "gemini", "openai", "ollama"]
               .map((p) => `<option value="${p}" ${rc.provider === p ? "selected" : ""}>${p}</option>`)
               .join("")}
           </select>
@@ -1029,7 +1028,7 @@ async function triggerRun(modeOverride = null, goalOverride = null) {
   let goal = goalOverride !== null ? goalOverride : $("#composer-input").value.trim();
 
   // Support slash commands typed directly at the start of composer input
-  const cmdMatch = goal.match(/^\/(chat|demo|run|plan|bootstrap|step|evaluate)\b\s*(.*)/i);
+  const cmdMatch = goal.match(/^\/(chat|run|plan|bootstrap|step|evaluate)\b\s*(.*)/i);
   if (cmdMatch) {
     mode = cmdMatch[1].toLowerCase();
     goal = cmdMatch[2].trim();
@@ -1456,7 +1455,6 @@ function bindEvents() {
   $("#btn-stop-run").addEventListener("click", async () => {
     await api("/api/runs/stop", { method: "POST" });
   });
-  $("#btn-quick-demo").addEventListener("click", () => triggerRun("demo", ""));
   $("#btn-clear-timeline").addEventListener("click", async () => {
     const qs = state.activeWorkspaceId
       ? `?workspace_id=${encodeURIComponent(state.activeWorkspaceId)}&clear_chat=true`
@@ -1470,8 +1468,7 @@ function bindEvents() {
   $$("[data-preset]").forEach((card) => {
     card.addEventListener("click", () => {
       const p = card.dataset.preset;
-      if (p === "demo") triggerRun("demo", "");
-      else if (p === "chat") {
+      if (p === "chat") {
         selectMode("chat");
         $("#composer-input").value = "Kiểm tra cấu trúc codebase này và tóm tắt những tệp quan trọng nhất.";
         $("#composer-input").focus();

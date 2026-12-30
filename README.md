@@ -53,10 +53,10 @@ User Goal + HARNESS.md / CLAUDE.md (.harness/rules/*.md)
 
 ## 2. Chạy Desktop App (Windows, macOS, Linux) hoặc CLI
 
-### Desktop App — **Caltra v0.4.1** (Electron + PyInstaller runtime)
-- **Windows:** `apps/desktop/dist/Caltra-0.4.1-Setup-win-x64.exe` & `Caltra-0.4.1-Portable-win-x64.exe`
-- **macOS:** `Caltra-0.4.1-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
-- **Linux:** `Caltra-0.4.1-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
+### Desktop App — **Caltra v0.4.2** (Electron + PyInstaller runtime)
+- **Windows:** `apps/desktop/dist/Caltra-0.4.2-Setup-win-x64.exe` & `Caltra-0.4.2-Portable-win-x64.exe`
+- **macOS:** `Caltra-0.4.2-mac-*.dmg` (tự động build qua GitHub Actions `macos-latest`)
+- **Linux:** `Caltra-0.4.2-linux-*.AppImage` & `.deb` (tự động build qua GitHub Actions `ubuntu-latest`)
 
 **Nâng cấp v0.4.1:**
 - **Chat tương tác nhiều lượt + Human-in-the-Loop ApprovalGate:** Hỗ trợ chế độ `Chat` mặc định giữ ngữ cảnh hội thoại, đính kèm ảnh/tệp (upload, kéo-thả, dán Ctrl+V), phê duyệt tool (`Cho phép` / `Cho phép cả phiên` / `Từ chối`) và câu hỏi xác nhận `ask_user`.
@@ -80,22 +80,18 @@ npm run dist:win   # hoặc dist:mac / dist:linux
 
 *(Tự động phát hành cả 3 hệ điều hành khi đẩy tag `v*` lên GitHub nhờ workflow [.github/workflows/release-desktop.yml](.github/workflows/release-desktop.yml)).*
 
-*(Ngoài ra vẫn giữ chế độ `harness web` và `harness demo` trên dòng lệnh nếu muốn chạy nhanh không mở vỏ Electron).*
+*(Ngoài ra vẫn giữ chế độ `harness web` và các lệnh CLI bên dưới nếu muốn chạy nhanh không mở vỏ Electron).*
 
-Hoặc chạy thử bằng dòng lệnh (không cần API Key):
+Kiểm tra nhanh trạng thái & telemetry trên dòng lệnh:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 
-# Chạy mô phỏng đầy đủ: Planner -> Initializer -> Đàm phán Sprint Contract ->
-# Sprint 1 bị QA từ chối do vi phạm điểm sàn -> Sprint 2 tự sửa lỗi -> Git Checkpoints
-harness demo
-
 # Xem bảng trạng thái Feature, Project Rules, Telemetry và lịch sử Git
-harness status --workspace .\demo_workspace
+harness status --workspace .\todo_app
 
 # Xem chi tiết token, Extended Thinking tokens và chi phí USD từng phiên
-harness telemetry --workspace .\demo_workspace
+harness telemetry --workspace .\todo_app
 ```
 
 ---
@@ -122,7 +118,7 @@ harness step -w .\limiter
 harness evaluate -w .\limiter --feature F-001
 
 # Kiểm tra & tái tạo trạng thái hội thoại từ Durable Event Log (.jsonl)
-harness inspect-session .\demo_workspace\.harness\logs\<ten_file>.jsonl
+harness inspect-session .\todo_app\.harness\logs\<ten_file>.jsonl
 ```
 
 ### Tích hợp Quy tắc dự án (`HARNESS.md` / `CLAUDE.md`), Lifecycle Hooks & MCP (`@playwright/mcp`)

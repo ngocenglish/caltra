@@ -43,7 +43,7 @@ class MCPStdioClient:
             {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "caltra", "version": "0.4.1"},
+                "clientInfo": {"name": "caltra", "version": "0.4.2"},
             },
         )
         await self.notify("notifications/initialized", {})

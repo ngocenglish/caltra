@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -102,8 +103,8 @@ class AgentLoop:
                 else None
             )
         else:
-            ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            session_id = f"{ts}_{self.role_name}_{session_tag}"
+            ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
+            session_id = f"{ts}_{uuid.uuid4().hex[:4]}_{self.role_name}_{session_tag}"
             durable_log = (
                 DurableSessionLog(self.logs_dir, session_id, self.role_name)
                 if self.logs_dir is not None

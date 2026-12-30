@@ -103,6 +103,7 @@ jobs:
 
       - name: Package Desktop Installer
         working-directory: apps/desktop
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ (secrets.WIN_CSC_LINK != '' || secrets.CSC_LINK != '') && 'true' || 'false' }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -112,7 +113,22 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: ${{ matrix.electron_cmd }}
+        run: |
+          set -o pipefail
+          for v in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          ${{ matrix.electron_cmd }} -- --publish never 2>&1 | tee eb-out.log
+
+      - name: Publish packaging failure summary
+        if: failure()
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          echo "### electron-builder Failure (${{ matrix.os_label }})" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 120 eb-out.log >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4

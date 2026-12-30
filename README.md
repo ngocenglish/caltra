@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/brand/caltra-logo.png" alt="Caltra Logo" width="220" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/caltra-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/caltra-logo-light.png" />
+    <img alt="Caltra Logo" src="assets/brand/caltra-logo-light.png" width="240" />
+  </picture>
 </p>
 
 <h1 align="center">Caltra</h1>

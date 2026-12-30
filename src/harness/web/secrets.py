@@ -17,7 +17,6 @@ import ctypes
 import hashlib
 import hmac
 import os
-from ctypes import wintypes
 
 ENV_MASTER_KEY = "CALTRA_SECRET_KEY"
 PREFIX_ENC = "enc:v1:"
@@ -82,6 +81,7 @@ def _decrypt_with_master(token: str, master_secret: str) -> str:
 
 
 if os.name == "nt":
+    from ctypes import wintypes
 
     class _DATA_BLOB(ctypes.Structure):
         _fields_ = [

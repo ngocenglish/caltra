@@ -145,18 +145,25 @@ class GitCheckpointManager:
 
 
 def parse_unified_diff_hunks(patch_text: str) -> list[dict[str, Any]]:
-    """Split a file unified diff into independently applicable single-hunk patches."""
-    lines = patch_text.splitlines()
+    """Split a file unified diff into independently applicable single-hunk patches.
+
+    Preserves exact CRLF/LF line endings in each hunk's `patch` field while returning
+    stripped `lines` for clean UI rendering.
+    """
+    raw_lines = patch_text.split("\n")
+    if raw_lines and raw_lines[-1] == "":
+        raw_lines.pop()
+
     file_headers: list[str] = []
     hunks: list[dict[str, Any]] = []
     current_lines: list[str] | None = None
     current_header = ""
 
-    for ln in lines:
+    for ln in raw_lines:
         if ln.startswith("@@ "):
             if current_lines is not None:
                 hunks.append(_finalize_hunk(len(hunks), current_header, file_headers, current_lines))
-            current_header = ln
+            current_header = ln.rstrip("\r")
             current_lines = [ln]
         elif current_lines is not None:
             current_lines.append(ln)
@@ -171,15 +178,16 @@ def parse_unified_diff_hunks(patch_text: str) -> list[dict[str, Any]]:
 def _finalize_hunk(
     idx: int, header: str, file_headers: list[str], hunk_lines: list[str]
 ) -> dict[str, Any]:
-    added = sum(1 for ln in hunk_lines if ln.startswith("+") and not ln.startswith("+++"))
-    removed = sum(1 for ln in hunk_lines if ln.startswith("-") and not ln.startswith("---"))
+    display_lines = [ln.rstrip("\r") for ln in hunk_lines]
+    added = sum(1 for ln in display_lines if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in display_lines if ln.startswith("-") and not ln.startswith("---"))
     patch_body = "\n".join([*file_headers, *hunk_lines]) + "\n"
     return {
         "index": idx,
         "header": header,
         "added": added,
         "removed": removed,
-        "lines": hunk_lines,
+        "lines": display_lines,
         "patch": patch_body,
     }
 

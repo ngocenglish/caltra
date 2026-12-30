@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import time
-from ctypes import wintypes
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -144,6 +143,7 @@ def _run_windows_job_subprocess(
     command: str, cwd: str, env: dict[str, str], timeout: int
 ) -> tuple[int, str, str]:
     """Execute command inside a Windows Job Object with KILL_ON_JOB_CLOSE limit."""
+    from ctypes import wintypes
 
     class _IO_COUNTERS(ctypes.Structure):
         _fields_ = [

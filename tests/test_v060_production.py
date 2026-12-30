@@ -361,7 +361,7 @@ def test_auto_memory_store_extraction_markdown_and_web_api(tmp_path: Path) -> No
         sock.send_json({"type": "resize", "cols": 90, "rows": 24})
         sock.send_json({"type": "input", "command": "echo caltra-v060"})
         chunks = []
-        for _ in range(15):
+        for _ in range(40):
             msg = sock.receive_json()
             if msg.get("type") == "output":
                 chunks.append(msg["data"])

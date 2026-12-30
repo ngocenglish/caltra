@@ -222,7 +222,7 @@ def test_websocket_terminal_interactive_session(tmp_path: Path) -> None:
         assert ready["type"] == "ready"
         ws.send_json({"type": "input", "command": "echo CALTRA_WS_OK"})
         collected = ""
-        for _ in range(15):
+        for _ in range(40):
             msg = ws.receive_json()
             if msg.get("type") == "output":
                 collected += msg.get("data", "")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -170,7 +171,7 @@ def test_web_diff_terminal_and_plugins_endpoints(tmp_path: Path, monkeypatch) ->
     # 2. Embedded terminal scrubs secret env vars
     term_res = client.post(
         f"/api/workspaces/{ws_id}/terminal/exec",
-        json={"command": 'python -c "import os; print(os.getenv(\'ANTHROPIC_API_KEY\', \'SCRUBBED\'))"'},
+        json={"command": f'"{sys.executable}" -c "import os; print(os.getenv(\'ANTHROPIC_API_KEY\', \'SCRUBBED\'))"'},
     )
     assert term_res.status_code == 200
     term_body = term_res.json()

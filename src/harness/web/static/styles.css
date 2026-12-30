@@ -57,6 +57,10 @@
   --composer-max-w: 760px;
   --transition-fast: 140ms ease;
   --transition-slow: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --trong-dong-ink: #3a2f1d;
+  --trong-dong-opacity: 0.062;
+  --trong-dong-opacity-active: 0.036;
 }
 
 [data-theme="dark"] {
@@ -100,6 +104,10 @@
   --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.28), 0 0 0 0.5px var(--border-l2);
   --shadow-card-focus: 0 6px 24px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.26);
   --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.50), 0 0 0 0.5px var(--border-l2);
+
+  --trong-dong-ink: #e5cfa3;
+  --trong-dong-opacity: 0.058;
+  --trong-dong-opacity-active: 0.034;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -373,6 +381,7 @@ code {
 
 /* ===================== MAIN ROUNDED CONTENT CANVAS (DSH STYLE) ===================== */
 .main-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -382,6 +391,31 @@ code {
   border-top: 0.5px solid var(--border-l2);
   border-left: 0.5px solid var(--border-l2);
   overflow: hidden;
+}
+.main-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-color: var(--trong-dong-ink);
+  -webkit-mask-image: url("/static/trong-dong-bg.svg");
+  mask-image: url("/static/trong-dong-bg.svg");
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center 50%;
+  mask-position: center 50%;
+  -webkit-mask-size: min(76vw, 720px) min(76vw, 720px);
+  mask-size: min(76vw, 720px) min(76vw, 720px);
+  opacity: var(--trong-dong-opacity);
+  transition: opacity var(--transition-slow);
+}
+.main-stage:has(.studio-stage:not(.is-hero))::before {
+  opacity: var(--trong-dong-opacity-active);
+}
+.main-stage > * {
+  position: relative;
+  z-index: 1;
 }
 .app-shell:not(.inspector-collapsed) .main-stage {
   border-right: 0.5px solid var(--border-l2);

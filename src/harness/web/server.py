@@ -45,7 +45,7 @@ from harness.tools.base import SandboxViolationError, resolve_jailed_path
 from harness.tools.shell import execute_guarded_command
 from harness.web.registry import StudioRegistry
 
-APP_VERSION = "0.4.2"
+APP_VERSION = "0.4.3"
 STATIC_DIR = Path(__file__).parent / "static"
 IGNORED_TREE_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "worktrees"}
 

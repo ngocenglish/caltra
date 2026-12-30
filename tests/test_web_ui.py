@@ -22,6 +22,11 @@ def test_web_ui_serves_index_and_state_without_leaking_keys(
     assert client.get("/favicon.ico").status_code == 200
     assert client.get("/favicon.svg").status_code == 200
 
+    bg_svg = client.get("/static/trong-dong-bg.svg")
+    assert bg_svg.status_code == 200
+    assert "svg" in bg_svg.headers.get("content-type", "").lower()
+    assert "<svg" in bg_svg.text
+
     state_res = client.get("/api/state")
     assert state_res.status_code == 200
     body = state_res.json()

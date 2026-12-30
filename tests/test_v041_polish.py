@@ -109,10 +109,10 @@ def test_hub_marks_replayed_gates_resolved() -> None:
 
 
 def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
-    assert _is_newer_version("0.4.3", "0.4.2") is True
-    assert _is_newer_version("v0.5.0", "0.4.2") is True
-    assert _is_newer_version("0.4.2", "0.4.2") is False
-    assert _is_newer_version("0.3.9", "0.4.2") is False
+    assert _is_newer_version("0.4.4", "0.4.3") is True
+    assert _is_newer_version("v0.5.0", "0.4.3") is True
+    assert _is_newer_version("0.4.3", "0.4.3") is False
+    assert _is_newer_version("0.3.9", "0.4.3") is False
 
     app = create_app(base_dir=tmp_path)
     client = TestClient(app)
@@ -122,7 +122,7 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
     assert 'data-mode="demo"' not in html
 
     state = client.get("/api/state").json()
-    assert state["version"] == "0.4.2"
+    assert state["version"] == "0.4.3"
     assert all(c["mode"] != "demo" for c in state["slash_commands"])
 
     bad_demo = client.post("/api/runs/start", json={"mode": "demo", "goal": "anything"})
@@ -130,4 +130,4 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
 
     upd = client.get("/api/updates/check")
     assert upd.status_code == 200
-    assert upd.json()["current_version"] == "0.4.2"
+    assert upd.json()["current_version"] == "0.4.3"

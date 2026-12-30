@@ -167,7 +167,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 export GEMINI_API_KEY="AIza..."
 
 # OpenAI or any Self-Hosted OpenAI-Compatible Server (vLLM, Qwen, LiteLLM, OpenRouter)
-export OPENAI_BASE_URL="https://qwen.example.vn/v1"
+export OPENAI_BASE_URL="https://llm.example.com/v1"
 export OPENAI_API_KEY="your-api-key"
 
 # Local Ollama

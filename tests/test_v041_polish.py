@@ -142,7 +142,7 @@ def test_semver_comparison_and_update_endpoint(tmp_path: Path) -> None:
 def test_openai_compatible_url_normalization_and_endpoint_tester(
     tmp_path: Path, monkeypatch
 ) -> None:
-    assert _normalize_base_url("qwen.example.vn/v1/") == "https://qwen.example.vn/v1"
+    assert _normalize_base_url("llm.example.com/v1/") == "https://llm.example.com/v1"
     assert _normalize_base_url("localhost:8000/v1") == "http://localhost:8000/v1"
     assert _normalize_base_url("https://api.openai.com/v1") == "https://api.openai.com/v1"
 
@@ -153,7 +153,7 @@ def test_openai_compatible_url_normalization_and_endpoint_tester(
     reg1.apply_settings_update(
         {
             "api_keys": {"openai": "sk-custom-qwen-secret"},
-            "openai_base_url": "qwen.example.vn/v1",
+            "openai_base_url": "llm.example.com/v1",
         }
     )
 
@@ -161,11 +161,11 @@ def test_openai_compatible_url_normalization_and_endpoint_tester(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     reg2 = StudioRegistry(tmp_path)
     pub = reg2.public_settings()
-    assert pub["openai_base_url"] == "https://qwen.example.vn/v1"
+    assert pub["openai_base_url"] == "https://llm.example.com/v1"
     assert pub["api_keys"]["openai"]["configured"] is True
 
     async def _fake_get(self, url, headers=None, **kwargs):
-        assert url == "https://qwen.example.vn/v1/models"
+        assert url == "https://llm.example.com/v1/models"
         assert headers and headers.get("Authorization") == "Bearer sk-custom-qwen-secret"
         return httpx.Response(
             200,
@@ -177,11 +177,11 @@ def test_openai_compatible_url_normalization_and_endpoint_tester(
     client = TestClient(app)
     res = client.post(
         "/api/providers/test-openai",
-        json={"base_url": "qwen.example.vn/v1/", "api_key": ""},
+        json={"base_url": "llm.example.com/v1/", "api_key": ""},
     )
     assert res.status_code == 200
     body = res.json()
     assert body["ok"] is True
-    assert body["base_url"] == "https://qwen.example.vn/v1"
+    assert body["base_url"] == "https://llm.example.com/v1"
     assert body["models"] == ["qwen2.5-coder-32b", "qwen3-30b-a3b"]
     assert "sk-custom-qwen-secret" not in res.text

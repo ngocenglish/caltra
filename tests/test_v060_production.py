@@ -119,7 +119,7 @@ def test_encrypted_secrets_keychain_and_dpapi_and_migration(
     studio_dir = tmp_path / "studio"
     studio_dir.mkdir()
     (studio_dir / ".env").write_text(
-        "OPENAI_API_KEY=sk-legacy-plaintext\nOPENAI_BASE_URL=https://qwen.example.vn/v1\n",
+        "OPENAI_API_KEY=sk-legacy-plaintext\nOPENAI_BASE_URL=https://llm.example.com/v1\n",
         encoding="utf-8",
     )
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -135,7 +135,7 @@ def test_encrypted_secrets_keychain_and_dpapi_and_migration(
 
     env_after = (studio_dir / ".env").read_text(encoding="utf-8")
     assert "OPENAI_API_KEY" not in env_after
-    assert "OPENAI_BASE_URL=https://qwen.example.vn/v1" in env_after
+    assert "OPENAI_BASE_URL=https://llm.example.com/v1" in env_after
 
     # Re-instantiate after clearing env -> restores decrypted secret
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
